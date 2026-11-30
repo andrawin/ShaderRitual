@@ -82,6 +82,9 @@ export class ShaderRitualApp extends LitElement {
   /** How many part cards are rendered at once (see renderPartsMenu). */
   @state() private partsShown = 40;
   @state() isCapturing = false;
+  /** Detached panel only: the live share was opened by this window. */
+  @state() sharedHere = false;
+  private sharedAt = -1e9;
   /** Cameras the render window can see; mirrored to controllers with the meter. */
   @state() cameras: { id: string; label: string }[] = [];
   /** source|cameraId of the running capture, to notice when either changes. */
@@ -309,7 +312,12 @@ export class ShaderRitualApp extends LitElement {
     try {
       this.error = '';
       const stream = await this.openScreen();
-      if (stream) render.__srAdoptCapture(stream, window);
+      if (stream) {
+        render.__srAdoptCapture(stream, window);
+        this.sharedHere = true;
+        this.sharedAt = performance.now();
+        this.isCapturing = true;
+      }
     } catch (err: any) {
       this.error = err?.name === 'NotAllowedError'
         ? 'Screen capture permission was refused.'
@@ -1492,7 +1500,12 @@ export class ShaderRitualApp extends LitElement {
           this.isRecording = msg.isRecording;
           this.status = msg.status;
           this.error = msg.error || '';
-          this.isCapturing = !!msg.isCapturing;
+          // A meter update already on its way when this panel started a share
+          // still says "not capturing"; give the render window a moment.
+          if (msg.isCapturing || performance.now() - this.sharedAt > 1500) {
+            this.isCapturing = !!msg.isCapturing;
+            if (!this.isCapturing) this.sharedHere = false;
+          }
           if (Array.isArray(msg.cameras)) this.cameras = msg.cameras;
           if (Array.isArray(msg.spectrum)) this.remoteSpectrum = msg.spectrum;
           if (msg.levels) this.remoteLevels = msg.levels;
@@ -3135,6 +3148,33 @@ OSCdef(\\srDirt, { |msg, time|
     `;
   }
 
+  /**
+   * Where Chrome's "Sharing … to this tab" bar will land, said plainly: it
+   * pins to whichever window asked for the share, so this says which one.
+   */
+  private renderShareNote() {
+    const box = (body: unknown) =>
+      html`<div class="element-desc" style="margin-bottom:8px;">${body}</div>`;
+    if (!this.isController) {
+      return box(html`Chrome pins a "Sharing … to this tab" bar to the window
+        that starts a tab share, and fullscreen keeps it. To keep it off the
+        visuals, detach the panel and start the share there.`);
+    }
+    if (!this.renderWindow()) {
+      return box(html`<strong>This panel can't reach the render window</strong>,
+        so a share starts there and Chrome's sharing bar lands on the visuals.
+        Close this panel and open it again with the render window's Detach
+        button.`);
+    }
+    if (this.isCapturing && this.sharedHere) {
+      return box(html`Shared from this panel: Chrome's sharing bar sits on this
+        window, not the visuals. Keep this window open; closing it ends the
+        share.`);
+    }
+    return box(html`A share started here keeps Chrome's sharing bar on this
+      panel and off the visuals. Keep this window open while sharing.`);
+  }
+
   private renderCaptureSection() {
     const c = this.config.model.capture;
     return html`
@@ -3189,16 +3229,7 @@ OSCdef(\\srDirt, { |msg, time|
           <button class="vis-toggle ${c.visible ? 'on' : 'off'}"
             @click=${() => this.updateConfig('model.capture.visible', !c.visible)}>${c.visible ? 'SHOWN' : 'HIDDEN'}</button>
         </div>
-        ${c.source === 'screen'
-          ? html`<div class="element-desc" style="margin-bottom:8px;">
-              Sharing a browser tab makes Chrome pin a "Sharing … to this tab"
-              bar to the tab that asked for it. Start the share from the
-              <strong>detached</strong> panel and the bar lands there instead,
-              leaving the render window clean. Keep the panel open while
-              sharing. Press <strong>F</strong> or double-click the visuals
-              for page fullscreen.
-            </div>`
-          : ''}
+        ${c.source === 'screen' ? this.renderShareNote() : ''}
         ${this.renderSlider('Capture opacity', 'model.capture.opacity', 0, 1, 0.05)}
         ${this.renderSlider('Capture scale', 'model.capture.scale', 0.1, 4, 0.1)}
         <div class="control-row">
@@ -4009,7 +4040,6 @@ OSCdef(\\srDirt, { |msg, time|
         ${this.renderSettings()}
         <div id="status">${this.error || this.status}</div>
         <shader-ritual-view .config=${this.config} .inputNode=${this.audioNode}
-          title="Double-click or press F for fullscreen"
           @dblclick=${this.toggleFullscreen}
           @parts-changed=${this.onPartsChanged}></shader-ritual-view>
       </div>
