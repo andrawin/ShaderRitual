@@ -4,8 +4,110 @@
  */
 import type { Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
 
-/** Audio frequency band a visual element can be wired to. */
-export type Band = 'none' | 'low' | 'mid' | 'high';
+/**
+ * What a visual element can be wired to: one of the three fixed bands, or the
+ * id of one of the user's audio signals (see AudioSignal).
+ */
+export type Band = 'none' | 'low' | 'mid' | 'high' | (string & {});
+
+/**
+ * A named audio signal, TouchDesigner-style: a frequency range you draw on the
+ * spectrum, shaped into a 0..1 control value. Anywhere a band can be chosen,
+ * a signal can be too, and any numeric setting can be modulated by one.
+ */
+export interface AudioSignal {
+  /** Stable id; what bands and modulations refer to. Never low/mid/high/none. */
+  id: string;
+  name: string;
+  color: string;
+  /** Frequency range, Hz. */
+  lo: number;
+  hi: number;
+  /**
+   * Auto-level: track the signal's own recent floor and peak and scale
+   * between them, so it uses the full 0..1 whatever the room or mix.
+   */
+  auto: boolean;
+  /** Multiplier after levelling. */
+  gain: number;
+  /** Anything under this (0..1) reads as 0; the rest is stretched to 0..1. */
+  gate: number;
+  /** Seconds to rise to a new level, and to fall away from one. */
+  attack: number;
+  release: number;
+  /** Response curve: above 1 makes hits punchier, below 1 softer. */
+  curve: number;
+  /**
+   * follow:  the value follows the level, with Attack and Release.
+   * trigger: each detected hit fires an envelope, rising over Attack and
+   *          falling away over Release, however long the sound lasts.
+   */
+  mode: 'follow' | 'trigger';
+  /** How easily a hit is detected, 0..1: higher catches quieter hits. */
+  onset: number;
+  /** A one-shot action fired on each hit ('' for none), e.g. '!camCut'. */
+  action: string;
+  /**
+   * Where the signal comes from. audio (the default): a frequency range of
+   * the mic. event: notes and messages from Strudel, SuperCollider or any OSC
+   * sender, through the relay; Range, Auto-level, Gate and Hit sensitivity do
+   * not apply.
+   */
+  kind?: 'audio' | 'event';
+  /**
+   * Which events count (event signals). Space-separated, all must hold.
+   * `s=bd` a parameter equal to a value (`s=bd|sd`, `s=hh*`), `/sr/kick` an
+   * OSC address, `strudel:` / `sc:` / `dirt:` only from that sender, a bare word any
+   * parameter equal to it, `*` everything.
+   */
+  match?: string;
+  /**
+   * The parameter whose number becomes the value (event signals): in
+   * Trigger mode each pulse's height, in Follow mode the level itself (a
+   * knob sent from SuperCollider, say). Empty: gain, velocity, amp or the
+   * first number, and 1 if there is none.
+   */
+  key?: string;
+}
+
+/** One note or message from a live-coding environment, as the relay forwards it. */
+export interface LiveEvent {
+  /**
+   * strudel (straight from the Strudel REPL), sc (any OSC message, usually
+   * SuperCollider), dirt (SuperDirt's /dirt/play, forwarded from SuperCollider).
+   */
+  src: string;
+  /** OSC address, or '' from Strudel. */
+  address: string;
+  /** The event's parameters: Strudel's hap value, or OSC key/value pairs. */
+  params: Record<string, any>;
+  /** Milliseconds until it sounds (the sender schedules ahead). */
+  delay: number;
+}
+
+/** One signal driving one numeric setting. */
+export interface Modulation {
+  id: string;
+  /** A signal id, or low / mid / high. */
+  source: string;
+  /** Dotted config path of the setting, e.g. postfx.rgbShift.amount. */
+  target: string;
+  /**
+   * -1..1: at full signal, how far the setting moves across its range, up
+   * or (negative) down from where its own control sits.
+   */
+  depth: number;
+}
+
+export interface AudioConfig {
+  signals: AudioSignal[];
+  mods: Modulation[];
+  /**
+   * Milliseconds added to every live event before it lands, to line the
+   * picture up with the sound (a projector or audio interface that lags).
+   */
+  eventOffset?: number;
+}
 
 /** Per-element audio-reactive allocation + visibility. */
 export interface ElementSetting {
@@ -107,6 +209,35 @@ export type PostFXConfig = Record<FxName, FxSetting>;
  * text and post-FX all land on top of the result.
  */
 export type CamFxName = 'silhouette' | 'displace' | 'colourise' | 'trails';
+
+/**
+ * The strobe: a flash over the finished picture, every shader. It runs while
+ * `on` (or while the Hold button or the S key is held), clocked by `drive`;
+ * a one-shot Flash fires regardless.
+ */
+export interface StrobeConfig {
+  on: boolean;
+  /**
+   * free   -> flashes at `rate` per second
+   * tempo  -> one flash every `division` beats, at the Camera · Motion tempo
+   * hits   -> one flash on each hit of `source`
+   * gate   -> flashes at `rate` while `source` is above `threshold`
+   */
+  drive: 'free' | 'tempo' | 'hits' | 'gate';
+  /** Flashes per second, 1..15 (free, gate and Hold). */
+  rate: number;
+  /** Beats per flash (tempo): 0.25, 0.5, 1, 2 or 4. */
+  division: number;
+  source: Band;
+  threshold: number;
+  /** white, a colour, a blackout, or the picture inverted. */
+  style: 'white' | 'colour' | 'black' | 'invert';
+  color: string;
+  /** 0..1: how hard each flash hits. */
+  intensity: number;
+  /** How long each flash lasts, in milliseconds (10..250). */
+  length: number;
+}
 
 export interface CamFxConfig {
   silhouette: FxSetting;
@@ -384,6 +515,8 @@ export interface ShaderRitualConfig {
   text: TextConfig;
   postfx: PostFXConfig;
   camfx: CamFxConfig;
+  strobe: StrobeConfig;
+  audio: AudioConfig;
   model: ModelConfig;
   shaders: Record<string, ShaderSetting>;
 }
@@ -486,4 +619,6 @@ export interface Bands {
   rawLow: number;
   rawMid: number;
   rawHigh: number;
+  /** The user's audio signals, by id. */
+  [signal: string]: number;
 }

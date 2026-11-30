@@ -8,7 +8,9 @@ import { customElement, state } from 'lit/decorators.js';
 import { live } from 'lit/directives/live.js';
 import './shader-view';
 import { SHADERS, getShader, sanitizeConfig } from './shader-registry';
-import type { Band, CameraMode, PartInfo, PartSetting, ReactTarget, ShaderRitualConfig } from './types';
+import type { AudioSignal, Band, LiveEvent, StrobeConfig, CameraMode, Modulation, PartInfo, PartSetting, ReactTarget, ShaderRitualConfig } from './types';
+import { HIT_ACTIONS, SIGNAL_PRESETS, describeEvent, eventSignal, freqToX, isCore, newSignalId, suggestMatch, xToFreq } from './audio-signals';
+import { modulatable, paramRange } from './param-ranges';
 import { TEXT_MAX } from './types';
 
 function defaultPart(): PartSetting {
@@ -17,6 +19,8 @@ function defaultPart(): PartSetting {
 
 const STORAGE_KEY = 'shader-ritual-settings-v1';
 const MIDI_MAP_KEY = 'shader-ritual-midi-map-v1';
+const THEME_KEY = 'shader-ritual-skin';
+const FOLD_KEY = 'shader-ritual-folded';
 // Cross-window bus that keeps a detached control panel and the render window
 // in lock-step (config edits, live band meter, audio start/stop).
 const SYNC_CHANNEL = 'shader-ritual-sync';
@@ -471,6 +475,25 @@ export class ShaderRitualApp extends LitElement {
   private sync: BroadcastChannel | null = null;
   private codeWindowOpen = false;
   @state() private remoteBands: any = null;
+  /** Controller copies of the render window's spectrum and signal levels. */
+  private remoteSpectrum: number[] | null = null;
+  private remoteLevels: Record<string, number> = {};
+  /** The signal being mapped: the next ● clicked becomes its target. */
+  @state() private modSource: string | null = null;
+  @state() private modNote = '';
+  @state() private selSignal: string | null = null;
+  /** When each signal last hit (performance.now()), for the flashes. */
+  private hitAt: Record<string, number> = {};
+  /** The latest live events, newest first, for the panel's log. */
+  @state() private eventLog: { t: number; ev: LiveEvent }[] = [];
+  private eventLogDirty = false;
+  private eventLogTimer: any = null;
+  private eventCount = 0;
+  private hitSeen: Record<string, number> = {};
+  private actionAt: Record<string, number> = {};
+  private remoteHits: Record<string, number> = {};
+  private palStep: Record<string, number> = {};
+  private sigDrag: { id: string; mode: 'lo' | 'hi' | 'move'; x0: number; lo: number; hi: number } | null = null;
 
   // Live-coding code panel.
   @state() showCode = false;
@@ -593,6 +616,63 @@ export class ShaderRitualApp extends LitElement {
       box-shadow: 0 0 8px #a855f7; animation: pulse 1s infinite;
     }
     .midi-learn-btn.mapped { border-color: #10b981; color: #10b981; }
+    .midi-learn-btn.modulated { box-shadow: 0 0 0 2px #c77dff; }
+    .spectrum-wrap { position: relative; margin: 4px 0 10px; }
+    .event-log {
+      font: 10px/1.35 monospace;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+      padding: 4px;
+      margin-bottom: 6px;
+      max-height: 150px;
+      overflow: hidden;
+    }
+    .event-row {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 1px 3px;
+      cursor: pointer;
+      border-radius: 2px;
+      opacity: 0.75;
+    }
+    .event-row:hover { background: rgba(255, 255, 255, 0.08); opacity: 1; }
+    .event-row.fresh { opacity: 1; color: #fff; }
+    .event-src {
+      display: inline-block;
+      min-width: 48px;
+      color: #7cff6b;
+      text-transform: uppercase;
+    }
+    .sig-match {
+      flex: 1;
+      min-width: 0;
+      background: rgba(0, 0, 0, 0.35);
+      color: inherit;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 3px;
+      padding: 3px 5px;
+      font: 11px monospace;
+    }
+    #spectrumCanvas {
+      width: 100%; height: 150px; display: block; border-radius: 6px;
+      background: #07070b; cursor: crosshair; touch-action: none;
+    }
+    .sig-card { border-left: 3px solid var(--sig, #888); }
+    .sig-card.sel { background: rgba(255,255,255,0.07); }
+    .sig-name {
+      flex: 1; min-width: 0; background: transparent; border: none; color: white;
+      font: inherit; font-weight: 700; padding: 2px 0;
+    }
+    .sig-color { width: 22px; height: 22px; padding: 0; border: none; background: none; }
+    .sig-hz { width: 64px; }
+    .map-btn { font-size: 0.65rem; padding: 3px 8px; }
+    .map-btn.active { background: #c77dff; color: #000; }
+    .mod-row { display: flex; align-items: center; gap: 6px; font-size: 0.7rem; margin: 4px 0; }
+    .mod-row .mod-label { flex: 0 0 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d9c2ff; }
+    .mod-row input[type=range] { flex: 1; }
+    .mod-note { font-size: 0.72rem; color: #d9c2ff; margin: 6px 0; min-height: 1em; }
 
     @keyframes pulse {
       0% { opacity: 1; transform: scale(1); }
@@ -721,6 +801,248 @@ export class ShaderRitualApp extends LitElement {
     .code-values::-webkit-scrollbar-thumb, .code-textarea::-webkit-scrollbar-thumb {
       background: rgba(255,255,255,0.06); border-radius: 3px;
     }
+
+    /* ================================================================
+     * XP skin: a Luna-blue window, Explorer task panes for the sections
+     * (click a title to fold it), a Media Player monitor with transport
+     * buttons, and a status bar. Classic skin = everything above as is.
+     * ================================================================ */
+    :host(.xp) .settings-panel {
+      --xp-blue: #0054e3;
+      --xp-text: #000;
+      width: 384px; padding: 0; color: var(--xp-text);
+      font: 11px Tahoma, 'Segoe UI', Verdana, sans-serif;
+      background: linear-gradient(180deg, #7ba2e7 0%, #6375d6 100%);
+      backdrop-filter: none; border-left: 3px solid #0831d9;
+      box-shadow: -2px 0 12px rgba(0,0,0,0.5);
+      display: flex; flex-direction: column;
+    }
+    :host(.xp) .settings-panel.controller { width: auto; border-left: none; }
+    :host(.xp) .settings-panel > .setting-group,
+    :host(.xp) .settings-panel > .wmp,
+    :host(.xp) .settings-panel > .monitor-container { margin-left: 12px; margin-right: 12px; }
+
+    /* Title bar */
+    :host(.xp) .panel-header {
+      position: sticky; top: 0; z-index: 5; margin: 0; padding: 0 4px 0 8px; height: 30px;
+      border: none; flex-shrink: 0;
+      background: linear-gradient(180deg, #0997ff 0%, #0053ee 8%, #0050ee 40%, #06f 88%, #06f 93%, #005bff 95%, #003dd7 96%, #003dd7 100%);
+      border-top-left-radius: 7px; border-top-right-radius: 7px;
+      box-shadow: inset 0 -1px 0 #002ea8;
+    }
+    :host(.xp) .panel-header h2 {
+      font: bold 13px 'Trebuchet MS', Tahoma, sans-serif; color: #fff; letter-spacing: 0.2px;
+      text-shadow: 1px 1px #0f1089; display: flex; align-items: center; gap: 6px;
+    }
+    :host(.xp) .panel-header h2::before {
+      content: ''; width: 16px; height: 16px; border-radius: 3px; flex-shrink: 0;
+      background: conic-gradient(from 45deg, #ff5a36, #ffcf33, #47d14a, #2f9bff, #b45cff, #ff5a36);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.6), 0 0 0 1px #0f1089;
+    }
+    :host(.xp) .icon-btn {
+      width: 21px; height: 21px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid #fff; border-radius: 3px; color: #fff; font: bold 13px Tahoma, sans-serif;
+      background: radial-gradient(circle at 70% 75%, #3f7bff 0%, #1b5cf5 40%, #2d6bff 70%, #5b92ff 100%);
+      box-shadow: inset -1px -1px 2px rgba(0,0,0,0.25), inset 1px 1px 2px rgba(255,255,255,0.4);
+    }
+    :host(.xp) .icon-btn:hover { filter: brightness(1.18); color: #fff; }
+    :host(.xp) .icon-btn.xp-close {
+      background: radial-gradient(circle at 75% 80%, #c2401c 0%, #e2562c 45%, #ee7a55 80%, #f39a7c 100%);
+    }
+    :host(.xp) .sig-card .icon-btn, :host(.xp) .mod-row .icon-btn, :host(.xp) .element-card .icon-btn {
+      width: 16px; height: 16px; font-size: 11px;
+      background: radial-gradient(circle at 75% 80%, #c2401c 0%, #e2562c 45%, #ee7a55 80%, #f39a7c 100%);
+    }
+    :host(.xp) .live-dot { color: #fff; }
+
+    /* Menu bar */
+    .xp-menubar { display: none; }
+    :host(.xp) .xp-menubar {
+      display: flex; gap: 0; padding: 1px 4px; background: #ece9d8; flex-shrink: 0;
+      border-bottom: 1px solid #aca899; position: sticky; top: 30px; z-index: 5;
+    }
+    :host(.xp) .xp-menubar button {
+      background: none; border: 1px solid transparent; padding: 2px 7px; font: 11px Tahoma, sans-serif;
+      color: #000; cursor: pointer;
+    }
+    :host(.xp) .xp-menubar button:hover { background: #316ac5; color: #fff; }
+    .xp-menubar u { text-decoration: underline; }
+
+    /* Task panes */
+    :host(.xp) .setting-group {
+      margin-top: 12px; margin-bottom: 0; background: #d6dff7; border-radius: 4px 4px 0 0;
+      padding: 8px 10px 6px; border: 1px solid #fff; border-top: none;
+    }
+    :host(.xp) .setting-group:last-of-type { margin-bottom: 12px; }
+    :host(.xp) .group-title {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin: -8px -11px 8px; padding: 0 6px 0 11px; height: 25px; border: none;
+      border-radius: 5px 5px 0 0; cursor: pointer; user-select: none;
+      font: bold 11px Tahoma, sans-serif; text-transform: none; letter-spacing: 0;
+      color: #215dc6; background: linear-gradient(90deg, #fff 0%, #fff 30%, #c6d3f7 100%);
+    }
+    :host(.xp) .group-title:hover { color: #428eff; }
+    :host(.xp) .group-title::after {
+      content: ''; flex-shrink: 0; width: 17px; height: 17px; border-radius: 50%;
+      border: 1px solid #b4c3e8; background-color: #fff;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'%3E%3Cpath d='M5 9l3.5-3.5L12 9M5 12.5L8.5 9 12 12.5' fill='none' stroke='%23215dc6' stroke-width='1.6'/%3E%3C/svg%3E");
+      box-shadow: 0 1px 1px rgba(0,0,0,0.15);
+    }
+    :host(.xp) .setting-group.collapsed { padding-bottom: 0; background: transparent; border: none; }
+    :host(.xp) .setting-group.collapsed > :not(.group-title) { display: none !important; }
+    :host(.xp) .setting-group.collapsed > .group-title { margin-bottom: 0; border-radius: 5px; }
+    :host(.xp) .setting-group.collapsed > .group-title::after { transform: rotate(180deg); }
+
+    /* Controls */
+    :host(.xp) .control-row { font-size: 11px; margin-bottom: 6px; }
+    :host(.xp) .control-row label, :host(.xp) label { color: #000; }
+    :host(.xp) .element-desc { color: #4d4d4d; font-size: 10.5px; }
+    :host(.xp) .element-desc b, :host(.xp) .element-desc code { color: #000; }
+    :host(.xp) .element-card {
+      background: #fff; border: 1px solid #b0bfe6; border-radius: 3px; padding: 7px 9px; margin-bottom: 8px;
+    }
+    :host(.xp) .element-name { color: #000; font-size: 11px; }
+    :host(.xp) .sig-card { border-left: 4px solid var(--sig, #888); }
+    :host(.xp) .sig-card.sel { background: #fffbe0; }
+    :host(.xp) .sig-name { color: #000; font: bold 11px Tahoma, sans-serif; }
+    :host(.xp) .mod-row .mod-label, :host(.xp) .mod-note { color: #5a2ca0; }
+
+    :host(.xp) button.mini, :host(.xp) .action-btn, :host(.xp) .vis-toggle, :host(.xp) .del-map {
+      font: 11px Tahoma, sans-serif; color: #000; padding: 3px 9px; min-height: 21px; cursor: pointer;
+      border: 1px solid #003c74; border-radius: 3px;
+      background: linear-gradient(180deg, #fff 0%, #ecebe6 86%, #d6d0c5 100%);
+      box-shadow: inset -1px -1px 0 rgba(0,0,0,0.08);
+    }
+    :host(.xp) button.mini:hover, :host(.xp) .action-btn:hover, :host(.xp) .vis-toggle:hover {
+      box-shadow: inset 0 0 0 1px #fdd889, inset 0 -2px 0 #f8b030; background: linear-gradient(180deg, #fff 0%, #ecebe6 86%, #d6d0c5 100%);
+    }
+    :host(.xp) button.mini:active, :host(.xp) .action-btn:active {
+      background: linear-gradient(180deg, #cdcac3 0%, #e3e2da 20%, #efeee9 100%);
+    }
+    :host(.xp) button.mini.on, :host(.xp) .action-btn.active, :host(.xp) .map-btn.active, :host(.xp) .vis-toggle.on {
+      color: #000; border-color: #003c74;
+      background: linear-gradient(180deg, #cfe3ff 0%, #9ec5fb 100%);
+      box-shadow: inset 0 0 0 1px #6b9ef2;
+    }
+    :host(.xp) .vis-toggle.off { color: #a00; }
+
+    :host(.xp) select, :host(.xp) input[type="text"], :host(.xp) input[type="number"], :host(.xp) textarea, :host(.xp) .sig-match {
+      background: #fff; color: #000; border: 1px solid #7f9db9; border-radius: 0; font: 11px Tahoma, sans-serif;
+      padding: 2px 4px;
+    }
+    :host(.xp) select:focus, :host(.xp) input:focus, :host(.xp) textarea:focus { outline: 1px dotted #000; outline-offset: -3px; }
+    :host(.xp) input[type="color"] { border: 1px solid #7f9db9; background: #fff; padding: 1px; }
+
+    :host(.xp) input[type="checkbox"] {
+      appearance: none; -webkit-appearance: none; width: 13px; height: 13px; margin: 0; cursor: pointer;
+      border: 1px solid #1c5180; background: linear-gradient(135deg, #dcdcd7 0%, #fff 100%);
+    }
+    :host(.xp) input[type="checkbox"]:hover { box-shadow: inset 0 0 0 2px #f8b636; }
+    :host(.xp) input[type="checkbox"]:checked {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13'%3E%3Cpath d='M3 6.2l2.2 2.3L10 3.6' fill='none' stroke='%2321a121' stroke-width='2'/%3E%3C/svg%3E"), linear-gradient(135deg, #dcdcd7 0%, #fff 100%);
+    }
+
+    :host(.xp) input[type="range"] { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; }
+    :host(.xp) input[type="range"]::-webkit-slider-runnable-track {
+      height: 3px; background: #ecebe4; border: 1px solid; border-color: #9d9c99 #fff #fff #9d9c99; border-radius: 1px;
+    }
+    :host(.xp) input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 11px; height: 21px; margin-top: -10px; cursor: pointer;
+      border: 1px solid #1c5180; border-radius: 2px 2px 5px 5px / 2px 2px 7px 7px;
+      background: linear-gradient(180deg, #fff 0%, #f0f0ea 60%, #21a121 60%, #21a121 70%, #e5e5dc 70%);
+    }
+    :host(.xp) input[type="range"]::-moz-range-track {
+      height: 3px; background: #ecebe4; border: 1px solid; border-color: #9d9c99 #fff #fff #9d9c99;
+    }
+    :host(.xp) input[type="range"]::-moz-range-thumb {
+      width: 9px; height: 19px; border: 1px solid #1c5180; border-radius: 2px 2px 5px 5px;
+      background: linear-gradient(180deg, #fff 0%, #f0f0ea 60%, #21a121 60%, #21a121 70%, #e5e5dc 70%);
+    }
+
+    :host(.xp) .midi-learn-btn {
+      width: 13px; height: 13px; border: 1px solid #1c5180; color: transparent; font-size: 0;
+      background: radial-gradient(circle at 35% 35%, #fff 0%, #dcdcd7 100%);
+    }
+    :host(.xp) .midi-learn-btn:hover { box-shadow: inset 0 0 0 2px #f8b636; }
+    :host(.xp) .midi-learn-btn.mapped { background: radial-gradient(circle, #21a121 0 3px, #fff 3.5px, #dcdcd7 100%); }
+    :host(.xp) .midi-learn-btn.modulated { box-shadow: 0 0 0 2px #b45cff; }
+    :host(.xp) .midi-learn-btn.active { background: radial-gradient(circle, #f8b030 0 4px, #fff 4.5px); box-shadow: 0 0 6px #f8b030; }
+    :host(.xp) .midi-log { background: #fff; color: #003c74; border: 1px solid #7f9db9; border-radius: 0; font: 11px 'Lucida Console', monospace; }
+    :host(.xp) .mapping-table { color: #000; font-size: 10.5px; }
+    :host(.xp) .mapping-table th { color: #000; background: linear-gradient(#fff, #ebeadb); border-bottom: 2px solid #c7c5b2; }
+    :host(.xp) .mapping-table td { border-bottom: 1px solid #e5e5e5; }
+
+    /* Media Player monitor */
+    .wmp { display: contents; }
+    .wmp-bar, .wmp-title { display: none; }
+    :host(.xp) .wmp {
+      display: block; margin-top: 12px; padding: 0 0 6px; border-radius: 10px 10px 14px 14px;
+      background: linear-gradient(180deg, #34508b 0%, #17264a 45%, #0c1730 100%);
+      border: 1px solid #0a1226; box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 2px 4px rgba(0,0,0,0.35);
+    }
+    :host(.xp) .wmp-title {
+      display: flex; justify-content: space-between; gap: 8px; padding: 5px 10px 4px;
+      font: bold 10px Tahoma, sans-serif; color: #cfe3ff; text-shadow: 0 1px #000;
+    }
+    :host(.xp) .wmp-title .wmp-track { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #fff; }
+    :host(.xp) .wmp-title .wmp-time { font-family: 'Lucida Console', monospace; color: #7dff9a; }
+    :host(.xp) .wmp .monitor-container {
+      margin: 0 8px; border: 1px solid #000; border-radius: 2px; height: 72px;
+      box-shadow: inset 0 0 0 1px #2e4a80;
+    }
+    :host(.xp) .wmp-bar {
+      display: flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 10px 0;
+    }
+    :host(.xp) .wmp-btn {
+      width: 26px; height: 26px; border-radius: 50%; border: 1px solid #0a1226; cursor: pointer;
+      color: #dfe9ff; font: 10px Tahoma, sans-serif; display: inline-flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at 50% 30%, #7d95c4 0%, #3a5590 45%, #1d2f59 100%);
+      box-shadow: inset 0 1px 1px rgba(255,255,255,0.5);
+    }
+    :host(.xp) .wmp-btn:hover { filter: brightness(1.25); }
+    :host(.xp) .wmp-btn.play {
+      width: 38px; height: 38px; font-size: 14px; color: #fff;
+      background: radial-gradient(circle at 50% 28%, #b6f7a0 0%, #3fbf2a 45%, #1d7a12 100%);
+      border-color: #0b3d06; box-shadow: inset 0 2px 2px rgba(255,255,255,0.6), 0 0 8px rgba(80,220,60,0.45);
+    }
+    :host(.xp) .wmp-btn.play.on {
+      background: radial-gradient(circle at 50% 28%, #a8d1ff 0%, #2f7bea 45%, #12408f 100%);
+      border-color: #062456; box-shadow: inset 0 2px 2px rgba(255,255,255,0.6), 0 0 8px rgba(60,140,255,0.5);
+    }
+    :host(.xp) .wmp-seek {
+      flex: 1; height: 5px; margin: 0 4px; border-radius: 3px; background: #0a1226;
+      box-shadow: inset 0 1px 1px #000, 0 1px 0 rgba(255,255,255,0.15); position: relative; overflow: hidden;
+    }
+    :host(.xp) .wmp-seek i {
+      position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 3px;
+      background: linear-gradient(180deg, #a6f390, #2fa71c);
+    }
+
+    :host(.xp) .event-log { background: #0c1730; border: 1px solid #000; border-radius: 0; color: #cfe3ff; }
+    :host(.xp) .event-row:hover { background: #316ac5; }
+
+    /* Status bar */
+    .xp-status { display: none; }
+    :host(.xp) .xp-status {
+      display: flex; gap: 0; margin-top: auto; position: sticky; bottom: 0; z-index: 5; flex-shrink: 0;
+      background: #ece9d8; border-top: 1px solid #aca899; font: 11px Tahoma, sans-serif; color: #000;
+    }
+    :host(.xp) .xp-status span {
+      padding: 3px 6px; border-left: 1px solid #fff; border-right: 1px solid #aca899;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    :host(.xp) .xp-status span:first-child { flex: 1; }
+
+    /* Scroll bar */
+    :host(.xp) .settings-panel::-webkit-scrollbar { width: 17px; }
+    :host(.xp) .settings-panel::-webkit-scrollbar-track { background: #f4f4f0; border-left: 1px solid #eeede5; }
+    :host(.xp) .settings-panel::-webkit-scrollbar-thumb {
+      border: 1px solid #fff; border-radius: 3px; box-shadow: inset 0 0 0 1px #b8cbf6;
+      background: linear-gradient(90deg, #c8d6fb 0%, #bccffb 50%, #b2c5f5 100%);
+    }
+
+    /* The stage buttons and status stay as they are in both skins: they show
+       on the main screen during a show. */
   `;
 
   firstUpdated() {
@@ -744,7 +1066,15 @@ export class ShaderRitualApp extends LitElement {
         if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey) {
           this.toggleFullscreen();
         }
+        // S held: strobe at the free rate until it is let go.
+        if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.repeat) {
+          this.setStrobeHold(true);
+        }
       });
+      window.addEventListener('keyup', (e) => {
+        if (e.key === 's' || e.key === 'S') this.setStrobeHold(false);
+      });
+      window.addEventListener('blur', () => this.setStrobeHold(false));
     }
   }
 
@@ -770,6 +1100,8 @@ export class ShaderRitualApp extends LitElement {
   };
 
   updated() {
+    this.classList.toggle('xp', this.uiTheme === 'xp');
+    this.applyFolds();
     // Render window: keep the code editor in sync with the active shader's
     // source and push it to any detached code window.
     if (this.isMain && this.config.activeShader !== this.codeShaderId) {
@@ -781,6 +1113,55 @@ export class ShaderRitualApp extends LitElement {
       this.codeError = '';
       this.broadcastCodeState();
     }
+  }
+
+  /* ----------------------------- Skin ----------------------------- */
+
+  @state() private uiTheme: 'xp' | 'classic' = (() => {
+    try {
+      return localStorage.getItem(THEME_KEY) === 'classic' ? 'classic' : 'xp';
+    } catch (e) {
+      return 'xp';
+    }
+  })();
+  /** Task panes folded in the XP skin, by title. */
+  private folded = new Set<string>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem(FOLD_KEY) || '[]');
+      } catch (e) {
+        return [];
+      }
+    })(),
+  );
+
+  private setTheme(t: 'xp' | 'classic') {
+    this.uiTheme = t;
+    try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+  }
+
+  private paneKey(title: Element) {
+    // Titles that carry the shader's name fold together across shaders.
+    return (title.textContent || '').trim().replace(/^.*·\s*Element Allocation$/, 'Element Allocation');
+  }
+
+  private onPanelClick = (e: Event) => {
+    if (this.uiTheme !== 'xp') return;
+    const el = e.composedPath()[0] as HTMLElement;
+    if (!el?.classList?.contains('group-title')) return;
+    const key = this.paneKey(el);
+    if (this.folded.has(key)) this.folded.delete(key);
+    else this.folded.add(key);
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify([...this.folded])); } catch (e) {}
+    this.applyFolds();
+  };
+
+  private applyFolds() {
+    const xp = this.uiTheme === 'xp';
+    this.shadowRoot?.querySelectorAll('.setting-group').forEach((g) => {
+      const t = g.querySelector(':scope > .group-title');
+      g.classList.toggle('collapsed', xp && !!t && this.folded.has(this.paneKey(t)));
+    });
   }
 
   private get viewEl(): any {
@@ -886,6 +1267,13 @@ export class ShaderRitualApp extends LitElement {
     if (!override && !location.hostname) return;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const target = override || `${location.hostname}:8787`;
+    if (this.ws) {
+      // Never two sockets at once.
+      const old = this.ws;
+      old.onclose = old.onmessage = old.onerror = null;
+      try { old.close(); } catch (e) {}
+      this.ws = null;
+    }
     try {
       this.ws = new WebSocket(`${proto}://${target}`);
     } catch (e) {
@@ -933,7 +1321,8 @@ export class ShaderRitualApp extends LitElement {
   private watchRemoteWake() {
     const wake = () => {
       if (document.visibilityState !== 'visible') return;
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
+      // Connecting counts too: a second socket would get every message twice.
+      if (this.ws && this.ws.readyState <= WebSocket.OPEN) return;
       this.wsRetryDelay = 1000;
       clearTimeout(this.wsRetryTimer);
       this.connectRemote();
@@ -970,6 +1359,11 @@ export class ShaderRitualApp extends LitElement {
     if (msg.type === 'remoteHello') {
       // The relay announces the LAN URLs it's serving on.
       this.remoteUrls = Array.isArray(msg.urls) ? msg.urls : [];
+      return;
+    }
+    if (msg.type === 'liveEvent') {
+      // Straight from Strudel or the relay's OSC port, never echoed.
+      this.onLiveEvent(msg);
       return;
     }
     if (msg._sid) {
@@ -1100,6 +1494,9 @@ export class ShaderRitualApp extends LitElement {
           this.error = msg.error || '';
           this.isCapturing = !!msg.isCapturing;
           if (Array.isArray(msg.cameras)) this.cameras = msg.cameras;
+          if (Array.isArray(msg.spectrum)) this.remoteSpectrum = msg.spectrum;
+          if (msg.levels) this.remoteLevels = msg.levels;
+          if (msg.hits) this.remoteHits = msg.hits;
         }
         break;
       case 'command':
@@ -1167,6 +1564,9 @@ export class ShaderRitualApp extends LitElement {
     else if (name === 'scanMidi') this.initMidi();
     else if (name === 'burst' || name === 'implode' || name === 'reset') this.viewEl?.[name]?.();
     else if (name === 'startCapture' || name === 'stopCapture') this.toggleCapture();
+    else if (name === 'camCut') this.viewEl?.cameraCut?.();
+    else if (name === 'strobeFlash') this.viewEl?.strobeFlash?.();
+    else if (name === 'strobeHold:1' || name === 'strobeHold:0') this.setStrobeHold(name.endsWith('1'));
     else if (name.startsWith('vid:')) this.viewEl?.videoTrigger?.(name.slice(4));
     else if (name === 'textFire') this.viewEl?.textTrigger?.();
     else if (name === 'removeVideo') {
@@ -1261,6 +1661,9 @@ export class ShaderRitualApp extends LitElement {
       this.processMidiEvent(`cc-${channel}-${data1}`, data2, 'cc');
     } else if (msgType === 0x90 && data2 > 0) {
       this.processMidiEvent(`note-${channel}-${data1}`, data2, 'note');
+    } else if (msgType === 0x80 || msgType === 0x90) {
+      // Note off matters only to the strobe's Hold, which is momentary.
+      if (this.midiMappings[`note-${channel}-${data1}`]?.path === '!strobeHold') this.setStrobeHold(false);
     }
   };
 
@@ -1295,65 +1698,7 @@ export class ShaderRitualApp extends LitElement {
     (this as any).requestUpdate();
   };
 
-  private getParamRange = (path: string) => {
-    const rangeMap: Record<string, { min: number; max: number }> = {
-      'sensitivity.low': { min: 0, max: 5 },
-      'sensitivity.mid': { min: 0, max: 5 },
-      'sensitivity.high': { min: 0, max: 10 },
-      fftSmoothing: { min: 0, max: 0.95 },
-      renderScale: { min: 0.25, max: 1 },
-      'camera.bpm': { min: 60, max: 200 },
-      'camera.orbitSpeed': { min: 0, max: 3 },
-      'camera.distance': { min: 0.3, max: 2.5 },
-      'camera.height': { min: -1, max: 1 },
-      'camera.fov': { min: 20, max: 120 },
-      'camera.reactAmount': { min: 0, max: 3 },
-      'camera.cutChance': { min: 0, max: 1 },
-      'motion.idle': { min: 0, max: 1 },
-      'motion.gain': { min: 0, max: 3 },
-      'overlay.opacity': { min: 0, max: 1 },
-      'model.scale': { min: 0.1, max: 5 },
-      'model.opacity': { min: 0, max: 1 },
-      'model.posX': { min: -3, max: 3 },
-      'model.posY': { min: -3, max: 3 },
-      'model.posZ': { min: -3, max: 3 },
-      'model.bpm': { min: 0, max: 300 },
-      'model.motionAmount': { min: 0, max: 3 },
-      'model.quality': { min: 0.25, max: 1 },
-      'model.fracture.fragments': { min: 2, max: 250 },
-      'video.opacity': { min: 0, max: 1 },
-      'video.scale': { min: 0.25, max: 3 },
-      'video.speed': { min: 0.1, max: 4 },
-      'video.speedAmount': { min: 0, max: 3 },
-      'video.surfaceThreshold': { min: 0, max: 1 },
-      'video.surfaceSoftness': { min: 0.01, max: 0.6 },
-      'video.warp': { min: 0, max: 0.35 },
-      'video.sliceDrift': { min: 0, max: 1 },
-      'text.opacity': { min: 0, max: 1 },
-      'text.size': { min: 0.02, max: 0.3 },
-      'text.posX': { min: -1, max: 1 },
-      'text.posY': { min: -1, max: 1 },
-      'text.lineHeight': { min: 0.8, max: 2.5 },
-      'text.wrap': { min: 0.2, max: 1 },
-      'text.beats': { min: 1, max: 64 },
-      'text.amount': { min: 0, max: 3 },
-      'model.capture.opacity': { min: 0, max: 1 },
-      'model.capture.scale': { min: 0.1, max: 4 },
-      'model.fracture.physics.gravity': { min: 0, max: 4 },
-      'model.fracture.physics.burstStrength': { min: 0, max: 4 },
-      'model.fracture.physics.spin': { min: 0, max: 5 },
-      'model.fracture.physics.restitution': { min: 0, max: 0.95 },
-      'model.fracture.physics.implodeStrength': { min: 1, max: 20 },
-      'model.fracture.physics.beatThreshold': { min: 0.05, max: 1 },
-    };
-    if (rangeMap[path]) return rangeMap[path];
-    if (path.startsWith('postfx') && path.endsWith('.amount')) return { min: 0, max: 1 };
-    if (path.startsWith('camfx') && (path.endsWith('.amount') || path === 'camfx.key')) return { min: 0, max: 1 };
-    if (path.endsWith('.amount')) return { min: 0, max: 3 };
-    if (path.endsWith('.level')) return { min: 0, max: 2 };
-    if (path.includes('thresholds') || path.includes('Threshold')) return { min: 0, max: 1 };
-    return { min: 0, max: 1 };
-  };
+  private getParamRange = (path: string) => paramRange(path);
 
   /** Read the current value at a dotted config path. */
   private readPath(path: string): any {
@@ -1386,6 +1731,10 @@ export class ShaderRitualApp extends LitElement {
     if (path === 'model.fracture.physics.beatAction') return ['burst', 'implode', 'pulse', 'alternate'];
     if (path === 'renderScale' || path === 'model.quality') return [1, 0.75, 0.5, 0.35];
     if (path === 'model.capture.fps') return [60, 30, 15, 8];
+    if (path === 'strobe.drive') return ['tempo', 'free', 'hits', 'gate'];
+    if (path === 'strobe.style') return ['white', 'colour', 'black', 'invert'];
+    if (path === 'strobe.division') return [0.25, 0.5, 1, 2, 4];
+    if (path === 'strobe.source') return ['none', ...this.config.audio.signals.map((g) => g.id)];
     if (path.endsWith('.target')) return ['scale', 'emissive', 'explode', 'rotate'];
     if (path.endsWith('.band') || path.endsWith('Band')) return ['none', 'low', 'mid', 'high'];
     return null;
@@ -1412,6 +1761,20 @@ export class ShaderRitualApp extends LitElement {
   /** One-shot actions (buttons), mappable to a MIDI note. */
   private readonly MIDI_ACTIONS: Record<string, () => void> = {
     '!burst': () => this.triggerPhysics('burst'),
+    '!camCut': () => {
+      if (this.isController) this.post({ type: 'command', name: 'camCut' });
+      else this.viewEl?.cameraCut?.();
+    },
+    '!strobe': () => this.strobeFlash(),
+    '!strobeOn': () => this.updateConfig('strobe.on', !this.config.strobe.on),
+    '!palNext': () => {
+      const def = getShader(this.config.activeShader);
+      const n = def.palettes?.length || 0;
+      if (!n) return;
+      const k = ((this.palStep[def.id] ?? -1) + 1) % n;
+      this.palStep[def.id] = k;
+      this.applyPalette(`${def.id}:${k}`);
+    },
     '!implode': () => this.triggerPhysics('implode'),
     '!reset': () => this.triggerPhysics('reset'),
     '!audio': () => this.toggleAudio(),
@@ -1460,6 +1823,11 @@ export class ShaderRitualApp extends LitElement {
     this.lastMidiNorm[id] = norm;
     const rising = type === 'note' || (norm >= 0.5 && prev < 0.5);
 
+    if (path === '!strobeHold') {
+      // Momentary: on while the pad or button is down.
+      this.setStrobeHold(type === 'note' || norm >= 0.5);
+      return;
+    }
     if (path.startsWith('!')) {
       if (rising) {
         if (path.startsWith('!pal:')) this.applyPalette(path.slice(5));
@@ -1516,7 +1884,7 @@ export class ShaderRitualApp extends LitElement {
   /** The little ● MIDI-learn dot. Works for any mappable target. */
   private learnDot = (path: string) => html`
     <button
-      class="midi-learn-btn ${this.learningParam === path ? 'active' : ''} ${this.isMapped(path) ? 'mapped' : ''}"
+      class="midi-learn-btn ${this.learningParam === path ? 'active' : ''} ${this.isMapped(path) ? 'mapped' : ''} ${this.isModulated(path) ? 'modulated' : ''}"
       title="MIDI learn"
       @click=${() => this.toggleMidiLearn(path)}>●</button>
   `;
@@ -1548,6 +1916,10 @@ export class ShaderRitualApp extends LitElement {
   `;
 
   private toggleMidiLearn = (path: string) => {
+    if (this.modSource) {
+      this.finishMapping(path);
+      return;
+    }
     this.learningParam = this.learningParam === path ? null : path;
     this.lastMidiMsg = this.learningParam
       ? 'LEARN: move a knob/fader, or hit a pad...'
@@ -1562,6 +1934,499 @@ export class ShaderRitualApp extends LitElement {
     localStorage.setItem(MIDI_MAP_KEY, JSON.stringify(this.midiMappings));
     (this as any).requestUpdate();
   };
+
+  private isModulated(path: string) {
+    return (this.config.audio?.mods || []).some((m) => m.target === path);
+  }
+
+  /* ----------------------- Audio signals ------------------------- */
+
+  /**
+   * Notice new hits: flash them, and in the render window fire each signal's
+   * On hit action. Actions are spaced out (a shader change at most every
+   * 1.5 s, anything else every 120 ms) so a busy hat line cannot flood them.
+   */
+  private pollHits() {
+    const hits: Record<string, number> = this.isController
+      ? this.remoteHits
+      : (this.shadowRoot?.querySelector('shader-ritual-view') as any)?.getSignalHits?.() || {};
+    const now = performance.now();
+    for (const sg of this.config.audio?.signals || []) {
+      const n = hits[sg.id] ?? 0;
+      const seen = this.hitSeen[sg.id];
+      this.hitSeen[sg.id] = n;
+      if (seen === undefined || n <= seen) continue;
+      this.hitAt[sg.id] = now;
+      if (this.isController || !sg.action) continue;
+      const gap = sg.action === '!nextShader' || sg.action === '!prevShader' ? 1500 : 120;
+      if (now - (this.actionAt[sg.id] || 0) < gap) continue;
+      this.actionAt[sg.id] = now;
+      this.MIDI_ACTIONS[sg.action]?.();
+    }
+  }
+
+  private bandOptions(value: string) {
+    const opt = (v: string, label: string) => html`<option value=${v} ?selected=${v === value}>${label}</option>`;
+    return html`${opt('none', 'None')}${(this.config.audio?.signals || []).map((sg) => opt(sg.id, sg.name))}`;
+  }
+
+  private setSignals(signals: AudioSignal[], mods?: Modulation[]) {
+    this.updateConfig('audio', { ...this.config.audio, signals, mods: mods ?? this.config.audio.mods });
+  }
+
+  private patchSignal(id: string, patch: Partial<AudioSignal>) {
+    this.setSignals(this.config.audio.signals.map((sg) => (sg.id === id ? { ...sg, ...patch } : sg)));
+  }
+
+  /* ------------------------- Live events -------------------------- */
+
+  private onLiveEvent(msg: any) {
+    const params = msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params)
+      ? msg.params
+      : { value: msg.params };
+    const ev: LiveEvent = {
+      src: String(msg.src || 'osc').toLowerCase(),
+      address: typeof msg.address === 'string' ? msg.address : '',
+      params,
+      delay: Number.isFinite(+msg.delay) ? +msg.delay : 0,
+    };
+    if (this.isMain) this.viewEl?.pushEvent?.(ev);
+    this.eventCount++;
+    this.eventLog.unshift({ t: performance.now(), ev });
+    if (this.eventLog.length > 10) this.eventLog.length = 10;
+    // Redraw the log a few times a second at most: a 16th-note hat line
+    // would otherwise re-render the panel on every note.
+    if (!this.eventLogTimer) {
+      this.eventLogTimer = setTimeout(() => {
+        this.eventLogTimer = null;
+        this.eventLog = [...this.eventLog];
+      }, 200);
+    }
+  }
+
+  private addEventSignal(match = '*', name = 'Event') {
+    const signals = this.config.audio.signals;
+    const id = newSignalId(signals);
+    const hues = ['#7cff6b', '#ff6bd6', '#6bd0ff', '#ffe66b', '#b36bff', '#ff8a5c'];
+    const n = signals.filter((sg) => sg.kind === 'event').length;
+    this.setSignals([...signals, eventSignal(id, name.slice(0, 24), match, hues[n % hues.length])]);
+    this.selSignal = id;
+  }
+
+  private copyText(text: string, what: string) {
+    navigator.clipboard?.writeText(text).then(
+      () => (this.modNote = `${what} copied.`),
+      () => (this.modNote = `Could not reach the clipboard; select the text and copy it.`),
+    );
+  }
+
+  private get strudelSnippet() {
+    return `// ShaderRitual: .sr() sends a pattern's events to the visuals
+const sr = globalThis.__sr?.readyState < 2 ? globalThis.__sr
+  : (globalThis.__sr = new WebSocket('ws://localhost:8787'))
+register('sr', (pat) => pat.onTrigger((hap, now, cps, t) => {
+  if (sr.readyState !== 1) return
+  const v = hap.value
+  sr.send(JSON.stringify({ type: 'liveEvent', src: 'strudel', address: '',
+    params: v && typeof v === 'object' ? v : { value: v },
+    delay: (t - now) * 1000 }))
+}, false))
+
+// then: s("bd*4").sr()   or every pattern: all(x => x.sr())`;
+  }
+
+  private get scSnippet() {
+    return `// ShaderRitual: OSC to the relay, UDP 57121
+~sr = NetAddr("127.0.0.1", 57121);
+
+// one message: an address, then name / value pairs
+~sr.sendMsg("/sr", "s", "kick", "gain", 1);
+
+// a knob: a Follow signal with Match /sr/cutoff
+~sr.sendMsg("/sr/cutoff", 0.7);
+
+// every note of a Pbind, timed to land with the sound
+Pbind(\\degree, Pwhite(0, 7), \\dur, 0.25,
+  \\finish, { |ev| ~sr.sendBundle(s.latency, ["/sr", "s", "lead", "gain", ev[\\amp] ? 0.1]) }
+).play;
+
+// everything SuperDirt plays (Strudel or Tidal through SuperCollider)
+OSCdef(\\srDirt, { |msg, time|
+  ~sr.sendBundle((time - SystemClock.seconds).max(0), msg)
+}, '/dirt/play');`;
+  }
+
+  private renderLiveEvents() {
+    const a = this.config.audio;
+    const off = a.eventOffset || 0;
+    const now = performance.now();
+    return html`
+      <div class="element-card">
+        <div class="element-head">
+          <span class="element-name">Live events · Strudel, SuperCollider, OSC</span>
+          <span style="font-size:0.65rem;opacity:0.8;">
+            ${this.wsOk ? html`<span style="color:#7cff6b;">● relay</span>` : html`<span style="color:#ff6b6b;">○ no relay</span>`}
+          </span>
+        </div>
+        <div class="element-desc">
+          Notes and messages from your live code become signals, sharp to the
+          note and timed to land with the sound. Run the relay
+          (<code>npm run relay</code>, or <code>npm run dev:live</code> for both),
+          then paste a snippet. Click an event below to make a signal from it.
+          ${this.wsOk ? '' : html`<b>Not connected to the relay yet.</b>`}
+        </div>
+        <div style="display:flex;gap:6px;margin:6px 0;">
+          <button class="mini" @click=${() => this.copyText(this.strudelSnippet, 'Strudel snippet')}>COPY STRUDEL</button>
+          <button class="mini" @click=${() => this.copyText(this.scSnippet, 'SuperCollider snippet')}>COPY SUPERCOLLIDER</button>
+          <button class="mini" @click=${() => this.addEventSignal('*', 'Event')}>+ EVENT SIGNAL</button>
+        </div>
+        <div class="event-log">
+          ${this.eventLog.length === 0
+            ? html`<div class="event-row" style="opacity:0.5;cursor:default;">Waiting for events…</div>`
+            : this.eventLog.map(({ t, ev }) => html`
+                <div class="event-row ${now - t < 250 ? 'fresh' : ''}" title="Make a signal from events like this"
+                  @click=${() => this.addEventSignal(suggestMatch(ev), suggestMatch(ev).split('=').pop()!.replace(/[:/]/g, ' ').trim() || 'Event')}>
+                  <span class="event-src">${ev.src}</span>${describeEvent(ev)}
+                </div>`)}
+        </div>
+        <div class="control-row">
+          <label title="Added to every event: positive if the picture runs ahead of the sound">Offset ${off} ms</label>
+          <input type="range" min="-200" max="400" step="5" .value=${live(String(off))}
+            @input=${(e: any) => this.updateConfig('audio', { ...this.config.audio, eventOffset: parseInt(e.target.value, 10) })} />
+        </div>
+      </div>`;
+  }
+
+  private addSignal(preset: number) {
+    const signals = this.config.audio.signals;
+    const id = newSignalId(signals);
+    this.setSignals([...signals, { id, ...SIGNAL_PRESETS[preset] }]);
+    this.selSignal = id;
+  }
+
+  private removeSignal(id: string) {
+    this.setSignals(
+      this.config.audio.signals.filter((sg) => sg.id !== id),
+      this.config.audio.mods.filter((m) => m.source !== id),
+    );
+    if (this.modSource === id) this.modSource = null;
+  }
+
+  private setMods(mods: Modulation[]) {
+    this.updateConfig('audio', { ...this.config.audio, mods });
+  }
+
+  /** A readable name for a config path: "Neon City · Windows level". */
+  private pathLabel(path: string): string {
+    const k = path.split('.');
+    if (k[0] === 'shaders' && k[2] === 'elements') {
+      const def = SHADERS.find((d) => d.id === k[1]);
+      const el = def?.elements.find((e) => e.id === k[3]);
+      return `${def?.name ?? k[1]} · ${el?.name ?? k[3]} ${k[4] ?? ''}`.trim();
+    }
+    const head: Record<string, string> = {
+      postfx: 'Post FX', camfx: 'Camera FX', strobe: 'Strobe', camera: 'Camera', motion: 'Motion', overlay: 'Overlay',
+      video: 'Video', text: 'Text', model: 'Model',
+    };
+    return [head[k[0]] ?? k[0], ...k.slice(1)].join(' · ');
+  }
+
+  private startMapping(id: string) {
+    this.modSource = this.modSource === id ? null : id;
+    this.learningParam = null;
+    const sg = this.config.audio.signals.find((x) => x.id === id);
+    this.modNote = this.modSource
+      ? `Mapping ${sg?.name}: click the ● next to any slider or amount, anywhere in the panel.`
+      : '';
+  }
+
+  private finishMapping(path: string) {
+    const src = this.modSource!;
+    const name = this.config.audio.signals.find((x) => x.id === src)?.name ?? src;
+    const v = this.readPath(path);
+    if (path.startsWith('!') || typeof v !== 'number' || !modulatable(path)) {
+      this.modNote = `${this.pathLabel(path)} can't follow a signal — pick a slider or an amount.`;
+      return;
+    }
+    this.modSource = null;
+    const mods = this.config.audio.mods;
+    if (mods.some((m) => m.source === src && m.target === path)) {
+      this.modNote = `${name} already drives ${this.pathLabel(path)}.`;
+      return;
+    }
+    const id = `m${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
+    this.setMods([...mods, { id, source: src, target: path, depth: 0.5 }]);
+    this.modNote = `${name} → ${this.pathLabel(path)}. Set how far it pushes below.`;
+  }
+
+  /** The spectrum editor: live spectrum, each signal's range and level. */
+  private drawSpectrum(bands: any) {
+    const cv = this.shadowRoot?.querySelector('#spectrumCanvas') as HTMLCanvasElement | null;
+    if (!cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(1, Math.round(cv.clientWidth * dpr));
+    const H = Math.max(1, Math.round(cv.clientHeight * dpr));
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+    }
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const view = this.isController ? null : (this.shadowRoot?.querySelector('shader-ritual-view') as any);
+    const spec: number[] | null = this.isController ? this.remoteSpectrum : view?.getSpectrum?.(160);
+    const levels: Record<string, number> = this.isController ? this.remoteLevels : view?.getSignalLevels?.() || {};
+    ctx.clearRect(0, 0, W, H);
+    // Grid.
+    ctx.font = `${10 * dpr}px monospace`;
+    for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+      const x = freqToX(f) * W;
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(x, 0, dpr, H);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x + 3 * dpr, H - 4 * dpr);
+    }
+    // Spectrum.
+    if (spec && spec.length) {
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      spec.forEach((v, i) => ctx.lineTo(((i + 0.5) / spec.length) * W, H - v * (H - 14 * dpr)));
+      ctx.lineTo(W, H);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255,255,255,0.13)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = dpr;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.fillText('Ignite Audio to see the spectrum', 10 * dpr, 20 * dpr);
+    }
+    // Signals: their range, their level going in (line), their value out (fill).
+    for (const sg of this.config.audio?.signals || []) {
+      if (sg.kind === 'event') continue;
+      const x0 = freqToX(sg.lo) * W;
+      const x1 = freqToX(sg.hi) * W;
+      const out = Math.min(1, Math.max(0, bands?.[sg.id] || 0));
+      const lvl = levels[sg.id] ?? 0;
+      const sel = sg.id === this.selSignal;
+      ctx.fillStyle = sg.color + (sel ? '30' : '1c');
+      ctx.fillRect(x0, 0, x1 - x0, H);
+      ctx.fillStyle = sg.color + 'cc';
+      ctx.fillRect(x0, H - out * H, x1 - x0, out * H);
+      ctx.fillStyle = sg.color;
+      ctx.fillRect(x0, H - lvl * (H - 14 * dpr), x1 - x0, 1.5 * dpr);
+      const flash = performance.now() - (this.hitAt[sg.id] || 0) < 120;
+      ctx.strokeStyle = flash ? '#ffffff' : sg.color;
+      ctx.lineWidth = (flash ? 3 : sel ? 2 : 1) * dpr;
+      ctx.strokeRect(x0, 0.5, x1 - x0, H - 1);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(sg.name, x0 + 3 * dpr, 12 * dpr);
+    }
+  }
+
+  private onSpecDown = (e: PointerEvent) => {
+    const cv = e.currentTarget as HTMLCanvasElement;
+    const r = cv.getBoundingClientRect();
+    const px = e.clientX - r.left;
+    const sigs = (this.config.audio?.signals || []).filter((sg) => sg.kind !== 'event');
+    // The selected one first, so overlapping ranges pick what you're editing.
+    sigs.sort((a, b) => (a.id === this.selSignal ? -1 : b.id === this.selSignal ? 1 : 0));
+    for (const sg of sigs) {
+      const xl = freqToX(sg.lo) * r.width;
+      const xh = freqToX(sg.hi) * r.width;
+      const mode = Math.abs(px - xl) < 7 ? 'lo' : Math.abs(px - xh) < 7 ? 'hi' : px > xl && px < xh ? 'move' : null;
+      if (mode) {
+        this.selSignal = sg.id;
+        this.sigDrag = { id: sg.id, mode, x0: px / r.width, lo: sg.lo, hi: sg.hi };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+    this.selSignal = null;
+  };
+
+  private onSpecMove = (e: PointerEvent) => {
+    const cv = e.currentTarget as HTMLCanvasElement;
+    const r = cv.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width;
+    const d = this.sigDrag;
+    if (!d) {
+      // Show what dragging here would do.
+      const px = e.clientX - r.left;
+      const near = (this.config.audio?.signals || []).filter((sg) => sg.kind !== 'event').some(
+        (sg) => Math.abs(px - freqToX(sg.lo) * r.width) < 7 || Math.abs(px - freqToX(sg.hi) * r.width) < 7,
+      );
+      cv.style.cursor = near ? 'ew-resize' : 'crosshair';
+      return;
+    }
+    const round = (f: number) => (f < 1000 ? Math.round(f) : Math.round(f / 10) * 10);
+    if (d.mode === 'move') {
+      const dx = x - d.x0;
+      let a = freqToX(d.lo) + dx;
+      let b = freqToX(d.hi) + dx;
+      if (a < 0) { b -= a; a = 0; }
+      if (b > 1) { a -= b - 1; b = 1; }
+      this.patchSignal(d.id, { lo: round(xToFreq(a)), hi: round(xToFreq(b)) });
+    } else if (d.mode === 'lo') {
+      this.patchSignal(d.id, { lo: round(Math.min(xToFreq(x), d.hi * 0.92)) });
+    } else {
+      this.patchSignal(d.id, { hi: round(Math.max(xToFreq(x), d.lo * 1.08)) });
+    }
+  };
+
+  private onSpecUp = () => {
+    this.sigDrag = null;
+  };
+
+  private renderSignalsSection() {
+    const a = this.config.audio;
+    if (!a) return '';
+    const ms = (v: number) => Math.round(v * 1000);
+    const slider = (sg: AudioSignal, label: string, key: keyof AudioSignal, min: number, max: number, step: number, scale = 1, unit = '') => html`
+      <div class="control-row">
+        <label>${label}</label>
+        <input type="range" min=${min} max=${max} step=${step} .value=${live(String((sg[key] as number) * scale))}
+          @input=${(e: any) => this.patchSignal(sg.id, { [key]: parseFloat(e.target.value) / scale } as any)} />
+        <span class="val" style="min-width:44px;text-align:right;font-size:0.7rem;">${
+          Math.round((sg[key] as number) * scale * 100) / 100
+        }${unit}</span>
+      </div>`;
+    return html`
+      <div class="setting-group">
+        <span class="group-title">Audio Signals · draw them on the spectrum</span>
+        <div class="element-desc" style="margin-bottom:6px;">
+          Each coloured box is a signal: drag it along the spectrum, or drag its
+          edges to set its range. The line is its level going in, the fill its
+          value coming out. Every Audio band menu in the panel can use a signal,
+          and Map wires it to any slider or amount.
+        </div>
+        <div class="spectrum-wrap">
+          <canvas id="spectrumCanvas"
+            @pointerdown=${this.onSpecDown}
+            @pointermove=${this.onSpecMove}
+            @pointerup=${this.onSpecUp}
+            @pointercancel=${this.onSpecUp}></canvas>
+        </div>
+        <div class="mod-note">${this.modNote}</div>
+        ${this.renderLiveEvents()}
+        ${a.signals.map((sg) => {
+          const mods = a.mods.filter((m) => m.source === sg.id);
+          return html`
+            <div class="element-card sig-card ${sg.id === this.selSignal ? 'sel' : ''}" style="--sig:${sg.color}"
+              @pointerdown=${() => (this.selSignal = sg.id)}>
+              <div class="element-head" style="gap:6px;">
+                <input class="sig-color" type="color" .value=${live(sg.color)}
+                  @input=${(e: any) => this.patchSignal(sg.id, { color: e.target.value })} />
+                <input class="sig-name" .value=${live(sg.name)}
+                  @change=${(e: any) => this.patchSignal(sg.id, { name: e.target.value.slice(0, 24) || sg.name })} />
+                <button class="action-btn map-btn ${this.modSource === sg.id ? 'active' : ''}"
+                  title="Then click the ● next to any slider or amount"
+                  @click=${() => this.startMapping(sg.id)}>${this.modSource === sg.id ? 'Cancel' : 'Map'}</button>
+                ${isCore(sg.id)
+                  ? ''
+                  : html`<button class="icon-btn" title="Remove this signal" @click=${() => this.removeSignal(sg.id)}>&times;</button>`}
+              </div>
+              ${sg.kind === 'event'
+                ? html`
+                  <div class="control-row">
+                    <label title="Space-separated, and all must match. s=bd a parameter (s=bd|sd either, s=hh* wildcards), /sr/kick an OSC address, strudel: / sc: / dirt: only that sender, a bare word any parameter equal to it, * everything">Match</label>
+                    <input class="sig-match" .value=${live(sg.match || '')} placeholder="s=bd  /sr/kick  strudel:"
+                      @change=${(e: any) => this.patchSignal(sg.id, { match: e.target.value.trim().slice(0, 120) })} />
+                  </div>
+                  <div class="control-row">
+                    <label title="The parameter whose number is the value: each pulse's height (Trigger) or the level (Follow). Empty: gain, velocity, amp or the first number.">Value from</label>
+                    <input class="sig-match" .value=${live(sg.key || '')} placeholder="gain"
+                      @change=${(e: any) => this.patchSignal(sg.id, { key: e.target.value.trim().slice(0, 40) })} />
+                  </div>
+                  <div class="control-row">
+                    <label title="Trigger: each event fires a pulse. Follow: the value holds the latest event's number (a knob), eased by Attack and Release.">Mode</label>
+                    <select .value=${live(sg.mode || 'trigger')}
+                      @change=${(e: any) => this.patchSignal(sg.id, { mode: e.target.value })}>
+                      <option value="trigger">Trigger</option>
+                      <option value="follow">Follow</option>
+                    </select>
+                  </div>
+                  ${slider(sg, 'Gain', 'gain', 0, 4, 0.05)}
+                  ${slider(sg, 'Attack', 'attack', 1, 300, 1, 1000, ' ms')}
+                  ${slider(sg, 'Release', 'release', 10, 2000, 5, 1000, ' ms')}
+                  ${slider(sg, 'Curve', 'curve', 0.3, 4, 0.05)}`
+                : html`
+              <div class="control-row">
+                <label>Range</label>
+                <input class="sig-hz" type="number" min="20" max="20000" .value=${live(String(sg.lo))}
+                  @change=${(e: any) => this.patchSignal(sg.id, { lo: Math.max(20, Math.min(sg.hi - 1, +e.target.value || sg.lo)) })} />
+                <span style="font-size:0.7rem;">–</span>
+                <input class="sig-hz" type="number" min="20" max="20000" .value=${live(String(sg.hi))}
+                  @change=${(e: any) => this.patchSignal(sg.id, { hi: Math.min(20000, Math.max(sg.lo + 1, +e.target.value || sg.hi)) })} />
+                <span style="font-size:0.7rem;">Hz</span>
+              </div>
+              <div class="control-row">
+                <label title="Scale between the signal's own recent quietest and loudest, so it uses the whole range whatever the mix">Auto-level</label>
+                <input type="checkbox" .checked=${sg.auto}
+                  @change=${(e: any) => this.patchSignal(sg.id, { auto: e.target.checked })} />
+              </div>
+              <div class="control-row">
+                <label title="Follow: the value follows the level. Trigger: each hit fires a clean envelope (up over Attack, away over Release), however long the sound lasts.">Mode</label>
+                <select .value=${live(sg.mode || 'follow')}
+                  @change=${(e: any) => this.patchSignal(sg.id, { mode: e.target.value })}>
+                  <option value="follow">Follow</option>
+                  <option value="trigger">Trigger</option>
+                </select>
+              </div>
+              ${slider(sg, 'Gain', 'gain', 0, 4, 0.05)}
+              ${slider(sg, 'Gate', 'gate', 0, 0.9, 0.01)}
+              ${slider(sg, 'Attack', 'attack', 1, 300, 1, 1000, ' ms')}
+              ${slider(sg, 'Release', 'release', 10, 2000, 5, 1000, ' ms')}
+              ${slider(sg, 'Curve', 'curve', 0.3, 4, 0.05)}
+              ${slider(sg, 'Hit sensitivity', 'onset', 0, 1, 0.01)}`}
+              <div class="control-row">
+                <label title="A one-shot action fired on each hit">On hit</label>
+                <select .value=${live(sg.action || '')}
+                  @change=${(e: any) => this.patchSignal(sg.id, { action: e.target.value })}>
+                  <option value="">Nothing</option>
+                  ${HIT_ACTIONS.map((a) => html`<option value=${a.id}>${a.label}</option>`)}
+                </select>
+              </div>
+              ${mods.map(
+                (m) => html`
+                  <div class="mod-row">
+                    <span class="mod-label" title=${m.target}>→ ${this.pathLabel(m.target)}</span>
+                    <input type="range" min="-1" max="1" step="0.02" .value=${live(String(m.depth))}
+                      title="How far it pushes at full signal; negative pushes down"
+                      @input=${(e: any) =>
+                        this.setMods(a.mods.map((x) => (x.id === m.id ? { ...x, depth: parseFloat(e.target.value) } : x)))} />
+                    <span style="min-width:34px;text-align:right;">${m.depth > 0 ? '+' : ''}${Math.round(m.depth * 100)}%</span>
+                    <button class="icon-btn" title="Remove this mapping"
+                      @click=${() => this.setMods(a.mods.filter((x) => x.id !== m.id))}>&times;</button>
+                  </div>`,
+              )}
+            </div>`;
+        })}
+        <div class="control-row">
+          <label>Add signal</label>
+          <select .value=${'-1'}
+            @change=${(e: any) => {
+              const i = parseInt(e.target.value, 10);
+              if (i === 99) this.addEventSignal();
+              else if (i >= 0) this.addSignal(i);
+              e.target.value = '-1';
+            }}>
+            <option value="-1">Choose a preset…</option>
+            ${SIGNAL_PRESETS.map((p, i) => html`<option value=${String(i)}>${p.name} · ${p.lo}–${p.hi} Hz</option>`)}
+            <option value="99">Live event (Strudel / SuperCollider)</option>
+          </select>
+        </div>
+        <div class="element-desc">
+          Attack and Release are how fast it follows: a kick wants a few ms up
+          and ~150 ms down; a pad wants slow both ways. Curve above 1 makes
+          hits punchier. Trigger mode turns each hit into a clean pulse, and On
+          hit fires an action with it (a camera cut on the kick, the next
+          palette on the snare); the box flashes white on every hit, so you can
+          tune Hit sensitivity by eye. Settings driven by a signal have a
+          purple ring on their ●; their own slider sets where they rest.
+        </div>
+      </div>`;
+  }
 
   private isMapped(path: string) {
     return Object.values(this.midiMappings).some((m) => m.path === path);
@@ -1618,6 +2483,7 @@ export class ShaderRitualApp extends LitElement {
       this.monitorRaf = requestAnimationFrame(draw);
 
       if (!this.isController) this.syncCaptureSource();
+      this.pollHits();
 
       // Render window: stream the live meter + audio state to any controller.
       if (!this.isController && this.sync) {
@@ -1634,6 +2500,10 @@ export class ShaderRitualApp extends LitElement {
             error: this.error,
             isCapturing: this.isCapturing,
             cameras: this.cameras,
+            // The spectrum editor, for a controller that has the panel open.
+            spectrum: view?.getSpectrum?.(160)?.map((v: number) => Math.round(v * 100) / 100) ?? null,
+            levels: view?.getSignalLevels?.() ?? {},
+            hits: view?.getSignalHits?.() ?? {},
           });
         }
       }
@@ -1653,37 +2523,46 @@ export class ShaderRitualApp extends LitElement {
       }
 
       if (!this.showSettings) return;
+      if (this.uiTheme === 'xp') {
+        // The player's clock (time since the page opened) and its seek bar,
+        // which runs through each bar of four beats.
+        const t = performance.now() / 1000;
+        const tm = this.shadowRoot?.querySelector('#wmpTime');
+        const txt = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+        if (tm && tm.textContent !== txt) tm.textContent = txt;
+        const sk = this.shadowRoot?.querySelector('#wmpSeek') as HTMLElement | null;
+        if (sk) sk.style.width = `${(((t * (this.config.camera?.bpm || 120)) / 60 / 4) % 1) * 100}%`;
+      }
       const canvas = this.shadowRoot?.querySelector('#monitorCanvas') as HTMLCanvasElement;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       const data = this.isController
         ? this.remoteBands
         : (this.shadowRoot?.querySelector('shader-ritual-view') as any)?.getBandData?.();
-      if (!ctx || !data) return;
+      if (!ctx || !data) {
+        this.drawSpectrum(null);
+        return;
+      }
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const bands = [
-        { val: data.rawLow, threshold: this.config.thresholds.low, col: '#3b82f6', label: 'LOW' },
-        { val: data.rawMid, threshold: this.config.thresholds.mid, col: '#10b981', label: 'MID' },
-        { val: data.rawHigh, threshold: this.config.thresholds.high, col: '#ef4444', label: 'HIGH' },
-      ];
-      const w = canvas.width / 3;
-      bands.forEach((b, i) => {
-        const h = Math.min(1, b.val) * canvas.height;
-        ctx.fillStyle = b.col + '66';
-        ctx.fillRect(i * w, canvas.height - h, w - 2, h);
-        const thY = (1 - b.threshold) * canvas.height;
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 2]);
-        ctx.beginPath();
-        ctx.moveTo(i * w, thY);
-        ctx.lineTo((i + 1) * w - 2, thY);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = b.val > b.threshold ? '#fff' : '#ffffff44';
-        ctx.font = 'bold 10px monospace';
-        ctx.fillText(b.label, i * w + 5, 15);
+      // Every signal as a bar in its own colour; a hit flashes its label.
+      const sigs = this.config.audio?.signals || [];
+      const w = canvas.width / Math.max(1, sigs.length);
+      const now = performance.now();
+      sigs.forEach((sg, i) => {
+        const v = Math.min(1, Math.max(0, data[sg.id] || 0));
+        const h = v * (canvas.height - 18);
+        ctx.fillStyle = sg.color + '88';
+        ctx.fillRect(i * w + 1, canvas.height - h, w - 3, h);
+        const hit = now - (this.hitAt[sg.id] || 0) < 120;
+        if (hit) {
+          ctx.fillStyle = sg.color;
+          ctx.fillRect(i * w + 1, 0, w - 3, 3);
+        }
+        ctx.fillStyle = hit ? '#fff' : v > 0.05 ? '#ffffffcc' : '#ffffff55';
+        ctx.font = 'bold 9px monospace';
+        ctx.fillText(sg.name.slice(0, Math.max(3, Math.floor(w / 6.5))).toUpperCase(), i * w + 4, 14);
       });
+      this.drawSpectrum(data);
     };
     draw();
   };
@@ -1730,7 +2609,7 @@ export class ShaderRitualApp extends LitElement {
       <div class="control-row">
         <label>${label}</label>
         <button
-          class="midi-learn-btn ${this.learningParam === path ? 'active' : ''} ${this.isMapped(path) ? 'mapped' : ''}"
+          class="midi-learn-btn ${this.learningParam === path ? 'active' : ''} ${this.isMapped(path) ? 'mapped' : ''} ${this.isModulated(path) ? 'modulated' : ''}"
           @click=${() => this.toggleMidiLearn(path)}>●</button>
         <input type="range" min=${min} max=${max} step=${step} .value=${value}
           @input=${(e: any) => this.updateConfig(path, parseFloat(e.target.value))} />
@@ -1824,10 +2703,7 @@ export class ShaderRitualApp extends LitElement {
   private renderBandSelect(path: string, value: Band) {
     return html`
       <select .value=${value} @change=${(e: any) => this.updateConfig(path, e.target.value)}>
-        <option value="none">None</option>
-        <option value="low">Low</option>
-        <option value="mid">Mid</option>
-        <option value="high">High</option>
+            ${this.bandOptions(value)}
       </select>
     `;
   }
@@ -2396,7 +3272,7 @@ export class ShaderRitualApp extends LitElement {
         <div class="control-row">
           <label>Amount</label>
           <button
-            class="midi-learn-btn ${this.learningParam === amtPath ? 'active' : ''} ${this.isMapped(amtPath) ? 'mapped' : ''}"
+            class="midi-learn-btn ${this.learningParam === amtPath ? 'active' : ''} ${this.isMapped(amtPath) ? 'mapped' : ''} ${this.isModulated(amtPath) ? 'modulated' : ''}"
             @click=${() => this.toggleMidiLearn(amtPath)}>●</button>
           <input type="range" min="0" max="1" step="0.02" .value=${fx.amount}
             @input=${(e: any) => this.updateConfig(amtPath, parseFloat(e.target.value))} />
@@ -2406,15 +3282,139 @@ export class ShaderRitualApp extends LitElement {
           ${this.learnDot(bandPath)}
           <select .value=${live(fx.band)}
             @change=${(e: any) => this.updateConfig(bandPath, e.target.value as Band)}>
-            <option value="none">None</option>
-            <option value="low">Low</option>
-            <option value="mid">Mid</option>
-            <option value="high">High</option>
+            ${this.bandOptions(fx.band)}
           </select>
         </div>
       </div>
     `;
   };
+
+  /* ---------------------------- Strobe ---------------------------- */
+
+  @state() private strobeHeld = false;
+
+  /** Hold the strobe on (button, S key, a MIDI pad), from either window. */
+  private setStrobeHold(on: boolean) {
+    if (this.strobeHeld === on) return;
+    this.strobeHeld = on;
+    if (this.isController) this.post({ type: 'command', name: on ? 'strobeHold:1' : 'strobeHold:0' });
+    else this.viewEl?.setStrobeHold?.(on);
+  }
+
+  private strobeFlash = () => {
+    if (this.isController) this.post({ type: 'command', name: 'strobeFlash' });
+    else this.viewEl?.strobeFlash?.();
+  };
+
+  private renderStrobeSection() {
+    const s = this.config.strobe;
+    const set = (k: string, v: any) => this.updateConfig(`strobe.${k}`, v);
+    const drives: [StrobeConfig['drive'], string][] = [
+      ['tempo', 'Tempo'], ['free', 'Free'], ['hits', 'Hits'], ['gate', 'Gate'],
+    ];
+    const styles: [StrobeConfig['style'], string][] = [
+      ['white', 'White'], ['colour', 'Colour'], ['black', 'Blackout'], ['invert', 'Invert'],
+    ];
+    const usesRate = s.drive === 'free' || s.drive === 'gate';
+    const usesSource = s.drive === 'hits' || s.drive === 'gate';
+    return html`
+      <div class="setting-group">
+        <span class="group-title">Strobe · all shaders</span>
+        <div class="element-desc" style="margin-bottom:10px;">
+          A flash over the whole picture. <b>Run</b> latches it on, clocked by
+          Drive. <b>Hold</b> (or the S key in the render window) strobes at the
+          Rate while pressed; <b>Flash</b> fires one. Each is a MIDI pad.
+        </div>
+        <div class="control-row" style="gap:6px;flex-wrap:wrap;">
+          ${this.learnDot('!strobeOn')}
+          <button class="mini ${s.on ? 'on' : ''}" @click=${() => set('on', !s.on)}>RUN</button>
+          ${this.learnDot('!strobeHold')}
+          <button class="mini ${this.strobeHeld ? 'on' : ''}" style="touch-action:none;"
+            @pointerdown=${(e: PointerEvent) => {
+              (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+              this.setStrobeHold(true);
+            }}
+            @pointerup=${() => this.setStrobeHold(false)}
+            @pointercancel=${() => this.setStrobeHold(false)}
+            @lostpointercapture=${() => this.setStrobeHold(false)}>HOLD</button>
+          ${this.learnDot('!strobe')}
+          <button class="mini" @click=${this.strobeFlash}>FLASH</button>
+        </div>
+        <div class="control-row">
+          <label>Drive</label>
+          ${this.learnDot('strobe.drive')}
+          <select @change=${(e: any) => set('drive', e.target.value)}>
+            ${drives.map(([v, n]) => html`<option value=${v} ?selected=${s.drive === v}>${n}</option>`)}
+          </select>
+        </div>
+        ${s.drive === 'tempo'
+          ? html`<div class="control-row">
+              <label>Every</label>
+              ${this.learnDot('strobe.division')}
+              <select @change=${(e: any) => set('division', parseFloat(e.target.value))}>
+                ${[0.25, 0.5, 1, 2, 4].map((d) => html`<option value=${d} ?selected=${s.division === d}>
+                  ${d === 0.25 ? '1/16 (¼ beat)' : d === 0.5 ? '1/8 (½ beat)' : d === 1 ? '1 beat' : `${d} beats`}</option>`)}
+              </select>
+            </div>
+            <div class="element-desc" style="margin-bottom:8px;">
+              Locked to the tempo in Camera · Motion (${this.config.camera.bpm} BPM).
+            </div>`
+          : ''}
+        ${usesSource
+          ? html`<div class="control-row">
+              <label>Signal</label>
+              ${this.learnDot('strobe.source')}
+              <select @change=${(e: any) => set('source', e.target.value)}>
+                ${this.bandOptions(s.source)}
+              </select>
+            </div>`
+          : ''}
+        ${s.drive === 'gate'
+          ? html`<div class="control-row">
+              <label>Above</label>
+              ${this.learnDot('strobe.threshold')}
+              <input type="range" min="0" max="1" step="0.01" .value=${s.threshold}
+                @input=${(e: any) => set('threshold', parseFloat(e.target.value))} />
+            </div>`
+          : ''}
+        <div class="control-row">
+          <label>Rate ${s.rate.toFixed(1)}/s</label>
+          ${this.learnDot('strobe.rate')}
+          <input type="range" min="1" max="15" step="0.5" .value=${s.rate}
+            @input=${(e: any) => set('rate', parseFloat(e.target.value))} />
+        </div>
+        ${usesRate ? '' : html`<div class="element-desc" style="margin-bottom:8px;">Rate also sets Hold.</div>`}
+        <div class="control-row">
+          <label>Style</label>
+          ${this.learnDot('strobe.style')}
+          <select @change=${(e: any) => set('style', e.target.value)}>
+            ${styles.map(([v, n]) => html`<option value=${v} ?selected=${s.style === v}>${n}</option>`)}
+          </select>
+          ${s.style === 'colour'
+            ? html`<input type="color" .value=${s.color} style="margin-left:6px;"
+                @input=${(e: any) => set('color', e.target.value)} />`
+            : ''}
+        </div>
+        <div class="control-row">
+          <label>Intensity</label>
+          ${this.learnDot('strobe.intensity')}
+          <input type="range" min="0" max="1" step="0.01" .value=${s.intensity}
+            @input=${(e: any) => set('intensity', parseFloat(e.target.value))} />
+        </div>
+        <div class="control-row">
+          <label>Length ${Math.round(s.length)}ms</label>
+          ${this.learnDot('strobe.length')}
+          <input type="range" min="10" max="250" step="5" .value=${s.length}
+            @input=${(e: any) => set('length', parseFloat(e.target.value))} />
+        </div>
+        <div class="element-desc" style="margin-top:6px;opacity:0.85;">
+          ⚠ Flashing light can trigger seizures in people with photosensitive
+          epilepsy. Rate is capped at 15 per second; tell the audience when a
+          set uses strobe.
+        </div>
+      </div>
+    `;
+  }
 
   private renderCamFxSection() {
     const c = this.config.camfx;
@@ -2559,16 +3559,13 @@ export class ShaderRitualApp extends LitElement {
           <select
             .value=${live(setting.band)}
             @change=${(e: any) => this.updateConfig(bandPath, e.target.value as Band)}>
-            <option value="none">None</option>
-            <option value="low">Low</option>
-            <option value="mid">Mid</option>
-            <option value="high">High</option>
+            ${this.bandOptions(setting.band)}
           </select>
         </div>
         <div class="control-row">
           <label>Reactive amount</label>
           <button
-            class="midi-learn-btn ${this.learningParam === amountPath ? 'active' : ''} ${this.isMapped(amountPath) ? 'mapped' : ''}"
+            class="midi-learn-btn ${this.learningParam === amountPath ? 'active' : ''} ${this.isMapped(amountPath) ? 'mapped' : ''} ${this.isModulated(amountPath) ? 'modulated' : ''}"
             @click=${() => this.toggleMidiLearn(amountPath)}>●</button>
           <input type="range" min="0" max="3" step="0.05" .value=${setting.amount}
             @input=${(e: any) => this.updateConfig(amountPath, parseFloat(e.target.value))} />
@@ -2576,7 +3573,7 @@ export class ShaderRitualApp extends LitElement {
         <div class="control-row">
           <label title="Manual baseline added to the reactive value — drive this element by hand (set band to None for pure manual control)">${meta.defaultColor ? 'Intensity' : meta.options?.length ? 'Level (sweeps)' : 'Manual level'}</label>
           <button
-            class="midi-learn-btn ${this.learningParam === levelPath ? 'active' : ''} ${this.isMapped(levelPath) ? 'mapped' : ''}"
+            class="midi-learn-btn ${this.learningParam === levelPath ? 'active' : ''} ${this.isMapped(levelPath) ? 'mapped' : ''} ${this.isModulated(levelPath) ? 'modulated' : ''}"
             @click=${() => this.toggleMidiLearn(levelPath)}>●</button>
           <input type="range" min="0" max="2" step="0.02" .value=${setting.level}
             @input=${(e: any) => this.updateConfig(levelPath, parseFloat(e.target.value))} />
@@ -2641,10 +3638,7 @@ export class ShaderRitualApp extends LitElement {
               <select
                 .value=${cam.audioBand}
                 @change=${(e: any) => this.updateConfig('camera.audioBand', e.target.value as Band)}>
-                <option value="none">None</option>
-                <option value="low">Low</option>
-                <option value="mid">Mid</option>
-                <option value="high">High</option>
+            ${this.bandOptions(cam.audioBand)}
               </select>
             </div>`
           : ''}
@@ -2745,21 +3739,45 @@ export class ShaderRitualApp extends LitElement {
   private renderSettings() {
     const def = getShader(this.config.activeShader);
     return html`
-      <div class="settings-panel ${this.showSettings ? 'open' : ''} ${this.isController ? 'controller' : ''}">
+      <div class="settings-panel ${this.showSettings ? 'open' : ''} ${this.isController ? 'controller' : ''}"
+        @click=${this.onPanelClick}>
         <div class="panel-header">
-          <h2>Shader Ritual</h2>
+          <h2>${this.uiTheme === 'xp' ? 'Shader Ritual - Control Panel' : 'Shader Ritual'}</h2>
           <div class="header-actions">
+            ${this.uiTheme === 'xp'
+              ? ''
+              : html`<button class="icon-btn" title="Switch to the XP skin" @click=${() => this.setTheme('xp')}>◧</button>`}
             ${this.isController
               ? html`<span class="live-dot">Live control</span>`
               : html`
                   <button class="icon-btn" title="Pop controls out to a separate window"
                     @click=${this.detachControls}>⧉</button>
-                  <button class="icon-btn" @click=${() => (this.showSettings = false)}>&times;</button>
+                  <button class="icon-btn xp-close" @click=${() => (this.showSettings = false)}>&times;</button>
                 `}
           </div>
         </div>
+        <div class="xp-menubar">
+          <button @click=${this.toggleAudio}><u>P</u>lay${this.isRecording ? ' (on)' : ''}</button>
+          <button @click=${() => this.stepShader(1)}><u>N</u>ext shader</button>
+          ${this.isController ? '' : html`<button @click=${this.detachControls}><u>W</u>indow</button>`}
+          <button @click=${() => this.setTheme('classic')}><u>V</u>iew: Classic skin</button>
+        </div>
 
-        <div class="monitor-container"><canvas id="monitorCanvas" width="300" height="80"></canvas></div>
+        <div class="wmp">
+          <div class="wmp-title">
+            <span class="wmp-track">Now Playing: ${def.name}</span>
+            <span class="wmp-time" id="wmpTime">00:00</span>
+          </div>
+          <div class="monitor-container"><canvas id="monitorCanvas" width="300" height="80"></canvas></div>
+          <div class="wmp-bar">
+            <button class="wmp-btn" title="Previous shader" @click=${() => this.stepShader(-1)}>◀◀</button>
+            <button class="wmp-btn play ${this.isRecording ? 'on' : ''}" title=${this.isRecording ? 'Stop audio' : 'Start audio'}
+              @click=${this.toggleAudio}>${this.isRecording ? '❚❚' : '▶'}</button>
+            <button class="wmp-btn" title="Next shader" @click=${() => this.stepShader(1)}>▶▶</button>
+            <div class="wmp-seek" title="The beat"><i id="wmpSeek"></i></div>
+            <button class="wmp-btn" title="Flash the strobe" @click=${this.strobeFlash}>✶</button>
+          </div>
+        </div>
 
         <!-- SHADER SELECT -->
         <div class="setting-group">
@@ -2832,22 +3850,8 @@ export class ShaderRitualApp extends LitElement {
         <!-- OVERLAY LAYER (combine elements across shaders) -->
         ${this.renderOverlaySection()}
 
-        <!-- RESPONSE PROFILE -->
-        <div class="setting-group">
-          <span class="group-title">Response Profile</span>
-          ${this.renderSlider('FFT Smoothing', 'fftSmoothing', 0, 0.95, 0.05)}
-          ${this.renderSlider('Low Gain', 'sensitivity.low', 0, 5, 0.1)}
-          ${this.renderSlider('Mid Gain', 'sensitivity.mid', 0, 5, 0.1)}
-          ${this.renderSlider('High Gain', 'sensitivity.high', 0, 10, 0.1)}
-        </div>
-
-        <!-- NOISE GATES -->
-        <div class="setting-group">
-          <span class="group-title">Noise Gates</span>
-          ${this.renderSlider('Low Gate', 'thresholds.low', 0, 1, 0.01)}
-          ${this.renderSlider('Mid Gate', 'thresholds.mid', 0, 1, 0.01)}
-          ${this.renderSlider('High Gate', 'thresholds.high', 0, 1, 0.01)}
-        </div>
+        <!-- AUDIO SIGNALS (custom bands, mapping) -->
+        ${this.renderSignalsSection()}
 
         <!-- POST FX (global, all shaders) -->
         <div class="setting-group">
@@ -2868,6 +3872,7 @@ export class ShaderRitualApp extends LitElement {
 
         <!-- CAMERA FX (global, all shaders) -->
         ${this.renderCamFxSection()}
+        ${this.renderStrobeSection()}
 
         <!-- TEXT -->
         ${this.renderTextSection()}
@@ -2972,6 +3977,11 @@ export class ShaderRitualApp extends LitElement {
                     </div>`
                   : ''}
               </div>`}
+        </div>
+      <div class="xp-status">
+          <span>${this.error || this.status}</span>
+          <span>${this.wsOk ? 'Relay: connected' : 'Relay: off'}</span>
+          <span>${Object.keys(this.midiMappings).length} MIDI</span>
         </div>
       </div>
     `;

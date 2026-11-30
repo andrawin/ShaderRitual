@@ -10,3 +10,8 @@ package-lock.json
 # get it from the Sketchfab link in README > Credits.
 tools/source/office.glb
 .claude/
+# Sketchfab downloads for tools/prep-scenes.py (150 MB); links in README > Credits.
+tools/source/control-room.glb
+tools/source/ocean.glb
+tools/source/engine-room.glb
+__pycache__/

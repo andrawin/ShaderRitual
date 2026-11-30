@@ -99,6 +99,99 @@ Two newer manipulation layers sit on top of the element system:
   The detached window carries the live band meter too, so you can run the visual
   full-screen on one display and drive it from another.
 
+## Audio signals
+
+All audio reactivity runs on **signals**, TouchDesigner-style (Audio Spectrum,
+Lag, Math and Trigger CHOPs in one):
+
+- **Draw a range on the spectrum.** Each coloured box is a signal. Low, Mid and
+  High are always there (every shader's defaults use them); Kick, Snare and
+  Hats come next, and more from presets. Drag a box, or its edges.
+- **Shape it.** Auto-level (scales between its own recent floor and peak),
+  Gain, Gate, Attack and Release in milliseconds, and a Curve for punch.
+- **Follow or Trigger.** Follow tracks the level. Trigger turns each detected
+  hit into a clean envelope, up over Attack and away over Release. Hit
+  sensitivity sets how big a jump counts; the box flashes white on every hit.
+- **On hit.** Fire a one-shot action on each hit: camera cut, next palette,
+  next or previous shader, fire text, video slice jumps, model burst.
+  (Actions are spaced out so a hat line cannot flood them.)
+- **Use it anywhere a band is chosen.** Every Audio band menu lists the signals.
+- **Map it to any slider or amount.** Press Map on a signal, then click the ●
+  next to any numeric setting. Its own slider sets where it rests; the depth
+  (-100% to +100% of its range) sets how far the signal pushes it. Several
+  signals add up on one setting. Driven settings have a purple ring.
+
+Code: `audio-signals.ts` (analysis, hits, shaping, modulation), `param-ranges.ts`.
+
+## Live events: Strudel and SuperCollider
+
+Notes and messages from live code become signals too, so they can be
+mapped to any setting, fire On hit actions, or drive the strobe in the same
+way as an audio signal. Each one is exact to the note, and lands when the
+sound plays: Strudel and SuperCollider schedule ahead, and the event carries
+how far, so the picture waits for it.
+
+1. Run the relay alongside the app: `npm run dev:live` (or `npm run relay`
+   in a second terminal next to `npm run dev`). It listens for OSC on UDP
+   **57121** and for Strudel on **ws://localhost:8787**.
+2. In the panel, **Audio Signals > Live events**, copy a snippet:
+   - **Strudel**: paste it at the top of your code, then add `.sr()` to any
+     pattern (or `all(x => x.sr())` for everything). It works from
+     strudel.cc; the browser may ask to allow access to local devices the
+     first time.
+   - **SuperCollider**: `~sr = NetAddr("127.0.0.1", 57121)`, then
+     `~sr.sendMsg("/sr", "s", "kick", "gain", 1)`, a Pbind `\finish`, or the
+     `OSCdef` that forwards everything SuperDirt plays.
+3. Events show in the log as they arrive; click one to make a signal that
+   listens for events like it, or add one with **+ Event signal**.
+
+An event signal's **Match** picks the events, with space-separated tokens
+that must all hold:
+
+| Token | Matches |
+| --- | --- |
+| `s=bd` | a parameter equal to a value; `s=bd\|sd` either, `s=hh*` wildcards |
+| `/sr/kick` | the OSC address (`/sr/*`) |
+| `strudel:` `sc:` `dirt:` | only from that sender (dirt = SuperDirt's `/dirt/play`) |
+| `kick` | any parameter equal to it |
+| `*` | everything |
+
+**Trigger** fires a pulse per event, as tall as its gain (or the number in
+**Value from**). **Follow** holds the latest number instead, which suits a
+knob sent from SuperCollider (`~sr.sendMsg("/sr/cutoff", 0.7)` with Match
+`/sr/cutoff`). **Offset** shifts every event if the projector runs behind.
+
+## Skins
+
+The control panel comes in two skins: **XP** (the default) and **Classic**,
+the original dark one. The XP skin has a blue window and fold-away task
+panes (click a section's title; folds are remembered). Its Media Player
+monitor has working transport buttons: previous and next shader,
+play/pause for the audio, and a strobe flash; the seek bar runs through each
+bar of four beats. Switch with **View: Classic skin** in the menu bar, or the
+◧ button in Classic. The choice is per browser. The skin only changes the
+panel: the buttons and status on the stage stay plain and see-through in
+both, since they are on the main screen during a show.
+
+## Strobe
+
+A flash over the finished picture — every shader, the camera layer and the
+model included. It lives in the panel under **Strobe · all shaders**.
+
+- **Run** latches it on. **Drive** sets the clock: *Tempo* (one flash every
+  1/16 to 4 beats at the Camera · Motion BPM), *Free* (Rate per second),
+  *Hits* (one flash per hit of any audio signal, e.g. Kick), *Gate* (Rate
+  per second while a signal is above a level).
+- **Hold** strobes at Rate while pressed — the button, the **S** key in the
+  render window, or a MIDI pad (momentary: note off stops it). **Flash** fires
+  one. Run, Hold and Flash are all MIDI-learnable, and so is every setting.
+- **Style**: White, Colour, Blackout or Invert; **Intensity** and **Length**
+  (10–250 ms) shape each flash. Rate is capped at 15/s.
+- Run always starts off when the app opens, whatever it was when it closed.
+
+Flashing light can trigger seizures in people with photosensitive epilepsy;
+warn the audience when a set uses it.
+
 ## Architecture
 
 | File | Responsibility |
@@ -141,6 +234,16 @@ The renderer feeds these from the global camera rig each frame:
 | `iCamFov` | field of view in degrees |
 | `iCamReact` | 0..1 motion energy (beat pulse / audio level) |
 | `iBeat` | continuous beat phase = `time * bpm / 60` |
+
+### Live inputs available to every shader
+
+Besides the camera uniforms, every shader (GLSL or scene) receives:
+
+| Uniform | What it is |
+|---|---|
+| `iAudio` | The live audio, 512×2: the spectrum in row 0 (log frequency, left to right; sample at `y = 0.25`) and the waveform in row 1 (`y = 0.75`, 0.5 is silence). |
+| `iText`, `iTextOn` | The Text feature's words, set plainly in white on clear and sized to fill the texture, whether or not the full-screen text is shown. Leviathan writes them on its whiteboards. |
+| `iCapture`, `iCaptureOn`, `iCaptureAspect`, `iCaptureMirror` | Whatever Screen & Camera is capturing. Overtime shows it on its CRTs and projects it onto its windows. |
 
 ### How an element maps to the shader
 
@@ -199,3 +302,25 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   licensed [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/). Prepared
   for the scene (screens cut out, textures compressed) by `tools/prep-office.py`;
   the original and its licence are in `tools/source/`.
+- **Leviathan** uses "[animal company - Megalodon Dead End Control Room](https://sketchfab.com/3d-models/animal-company-megalodon-dead-end-control-room-e8e4db6b6048444d802fcd6574c172f9)"
+  by [Romeo rios vr](https://sketchfab.com/rrios2027); **Seawall** uses
+  "[DAE Diorama - By the Ocean](https://sketchfab.com/3d-models/dae-diorama-by-the-ocean-e6dffd4062c64986afaf11b5a497ddff)"
+  by [Sidney Eliot Bundschuh](https://sketchfab.com/sidney-eliot); **Engine Room** uses
+  "[HMS Belfast Engine Room](https://sketchfab.com/3d-models/hms-belfast-engine-room-f99d43c01604443ab731a07c7714f55c)"
+  by [artfletch](https://sketchfab.com/artfletch). All three are licensed
+  [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) and were prepared
+  (textures and geometry compressed, the scan decimated, the Seawall town
+  wrecked by a landslide in `tools/wreck-seawall.py`) by `tools/prep-scenes.py`;
+  the Engine Room's cables were hung by `tools/engine-cables.py`.
+- **Neapolis** uses six models from Sketchfab, all licensed
+  [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
+  "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);
+  "[Gary's Synthesizer](https://sketchfab.com/3d-models/garys-synthesizer-4df4d2a8a556486a85e3b3336843d0ae)" by [Fredrik](https://sketchfab.com/kird3rf);
+  "[Moog Grandmother Semi-Modular Analog Synthesizer](https://sketchfab.com/3d-models/moog-grandmother-semi-modular-analog-synthesizer-6394f8259fb4450083d4333e394c02a8)" by [gozdemrl](https://sketchfab.com/gozdemrl);
+  "[SYNTHGEN-V1 O2](https://sketchfab.com/3d-models/synthgen-v1-o2-3ebd1cb2b60e44fab636403ddd0219fe)" by [AL3K](https://sketchfab.com/alexinsouratselou);
+  "[TR-808](https://sketchfab.com/3d-models/tr-808-577cb95c8d78491795918d06e0afe05b)" by [VictorBorgions](https://sketchfab.com/VictorBorgions);
+  "[Synthesizer](https://sketchfab.com/3d-models/synthesizer-736c46af07c54a7fb0eb6f93a6398cdf)" by [Michael Perez](https://sketchfab.com/pixelflygraphics).
+  Scaled to real size, placed on raycast-checked flat stone and flown by
+  `tools/build-neapolis.py` (Blender); exported for the web, with the drone's
+  flight in the GLB, by `tools/export-neapolis.py` and
+  `gltf-transform meshopt`.

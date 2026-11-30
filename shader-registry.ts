@@ -4,6 +4,7 @@
  */
 import type {
   CamFxConfig,
+  StrobeConfig,
   CameraConfig,
   ModelConfig,
   MotionConfig,
@@ -14,6 +15,7 @@ import type {
   ShaderRitualConfig,
   ShaderSetting,
 } from './types';
+import { defaultAudio, mergeAudio } from './audio-signals';
 import { TEXT_MAX } from './types';
 import { sanctum } from './shaders/sanctum';
 import { cathedral } from './shaders/cathedral';
@@ -69,6 +71,10 @@ import { lwWeave } from './shaders/lw-weave';
 import { lwHalftone } from './shaders/lw-halftone';
 import { neonCity } from './shaders/scene-neon-city';
 import { office } from './shaders/scene-office';
+import { neapolis } from './shaders/scene-neapolis';
+import { leviathan } from './shaders/scene-leviathan';
+import { seawall } from './shaders/scene-seawall';
+import { engineRoom } from './shaders/scene-engine-room';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -130,6 +136,10 @@ export const SHADERS: ShaderDef[] = [
   // Scene shaders: Buffer A is a GLB scene rather than GLSL.
   neonCity,
   office,
+  neapolis,
+  leviathan,
+  seawall,
+  engineRoom,
 ];
 
 /** Fresh camera / motion rig defaults. */
@@ -278,6 +288,21 @@ export function defaultText(): TextConfig {
 }
 
 /** Fresh global post-FX defaults (all off). */
+export function defaultStrobe(): StrobeConfig {
+  return {
+    on: false,
+    drive: 'tempo',
+    rate: 8,
+    division: 1,
+    source: 'low',
+    threshold: 0.6,
+    style: 'white',
+    color: '#ffffff',
+    intensity: 1,
+    length: 40,
+  };
+}
+
 export function defaultCamFx(): CamFxConfig {
   return {
     silhouette: { on: false, amount: 1.0, band: 'none' },
@@ -366,6 +391,8 @@ export function defaultConfig(): ShaderRitualConfig {
     text: defaultText(),
     postfx: defaultPostFX(),
     camfx: defaultCamFx(),
+    strobe: defaultStrobe(),
+    audio: defaultAudio(),
     model: defaultModel(),
     shaders,
   };
@@ -391,6 +418,10 @@ export function sanitizeConfig(saved: any): ShaderRitualConfig {
     text: { ...base.text, ...(saved.text || {}) },
     postfx: mergePostFX(base.postfx, saved.postfx),
     camfx: mergeCamFx(base.camfx, saved.camfx),
+    // A strobe never starts running from a saved session: it waits to be
+    // switched on, whatever it was doing when the page closed.
+    strobe: { ...base.strobe, ...(saved.strobe || {}), on: false },
+    audio: mergeAudio(base.audio, saved.audio),
     model: mergeModel(base.model, saved.model),
     shaders: { ...base.shaders },
   };
