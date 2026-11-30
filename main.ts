@@ -407,7 +407,13 @@ export class ShaderRitualApp extends LitElement {
         height: { max: 1080 },
       } as any,
       audio: false,
-    });
+      // Without this, Chrome offers "Share this tab instead" by pinning a
+      // sharing bar to every other tab, the render window included, where
+      // it sits over the visuals even in fullscreen.
+      surfaceSwitching: 'exclude',
+      // These windows can't usefully be shared into themselves.
+      selfBrowserSurface: 'exclude',
+    } as any);
   }
 
   private async openCamera(): Promise<MediaStream | null> {
