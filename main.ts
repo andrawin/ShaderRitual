@@ -274,6 +274,16 @@ export class ShaderRitualApp extends LitElement {
   /** The capture layer: a shared window, or a camera. */
   private toggleCapture = async () => {
     if (this.isController) {
+      // A screen share started here, in the detached panel, goes straight to
+      // the render window that opened it. Chrome pins its "Sharing … to this
+      // tab" bar to whichever tab asked for the share, so it lands on this
+      // panel and the render window stays clean, even in fullscreen. The
+      // click also happened here, which the browser requires anyway.
+      const render = this.renderWindow();
+      if (render && !this.isCapturing && this.config.model.capture.source === 'screen') {
+        await this.shareForRender(render);
+        return;
+      }
       this.post({ type: 'command', name: this.isCapturing ? 'stopCapture' : 'startCapture' });
       return;
     }
@@ -281,13 +291,56 @@ export class ShaderRitualApp extends LitElement {
     else await this.startCapture();
   };
 
+  /** The render window that opened this panel, if it is ours and reachable. */
+  private renderWindow(): any {
+    try {
+      const w = window.opener as any;
+      return w && !w.closed && typeof w.__srAdoptCapture === 'function' ? w : null;
+    } catch {
+      return null; // another origin
+    }
+  }
+
+  private async shareForRender(render: any) {
+    try {
+      this.error = '';
+      const stream = await this.openScreen();
+      if (stream) render.__srAdoptCapture(stream, window);
+    } catch (err: any) {
+      this.error = err?.name === 'NotAllowedError'
+        ? 'Screen capture permission was refused.'
+        : `Capture failed: ${err?.message || err}`;
+    }
+  }
+
+  /**
+   * Take on a stream another window opened (the detached panel). It lives in
+   * that window, so closing the panel ends it, and the capture with it.
+   */
+  private adoptCapture(stream: MediaStream, from: Window | null) {
+    this.captureStream?.getTracks().forEach((t) => t.stop());
+    this.captureStream = stream;
+    this.captureOwner = from;
+    this.isCapturing = true;
+    this.captureKey = 'screen|';
+    this.error = '';
+    this.viewEl?.setCaptureStream?.(stream);
+    stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      if (this.captureStream === stream) this.stopCapture();
+    });
+  }
+
   private stopCapture() {
     this.captureStream?.getTracks().forEach((t) => t.stop());
     this.captureStream = null;
+    this.captureOwner = null;
     this.isCapturing = false;
     this.captureKey = '';
     this.viewEl?.setCaptureStream?.(null);
   }
+
+  /** The detached panel a shared stream came from; the share ends with it. */
+  private captureOwner: Window | null = null;
 
   private async startCapture() {
     if (this.captureBusy) return;
@@ -300,6 +353,7 @@ export class ShaderRitualApp extends LitElement {
       // A stream that was replaced while this one was opening is dropped.
       this.captureStream?.getTracks().forEach((t) => t.stop());
       this.captureStream = stream;
+      this.captureOwner = null;
       this.isCapturing = true;
       this.captureKey = `${c.source}|${c.source === 'camera' ? c.cameraId : ''}`;
       this.viewEl?.setCaptureStream?.(stream);
@@ -384,6 +438,18 @@ export class ShaderRitualApp extends LitElement {
    */
   private syncCaptureSource() {
     if (!this.isCapturing || this.captureBusy) return;
+    // A share the detached panel opened dies with the panel, and the track
+    // does not always say so with an 'ended' event.
+    try {
+      const track = this.captureStream?.getVideoTracks()[0];
+      if ((track && track.readyState === 'ended') || this.captureOwner?.closed) {
+        this.stopCapture();
+        return;
+      }
+    } catch {
+      this.stopCapture();
+      return;
+    }
     const c = this.config.model.capture;
     const key = `${c.source}|${c.source === 'camera' ? c.cameraId : ''}`;
     if (key === this.captureKey) return;
@@ -666,6 +732,8 @@ export class ShaderRitualApp extends LitElement {
       navigator.mediaDevices?.addEventListener?.('devicechange', this.refreshCameras);
     }
     if (this.isMain) {
+      (window as any).__srAdoptCapture = (stream: MediaStream, from: Window | null) =>
+        this.adoptCapture(stream, from);
       window.addEventListener('keydown', (e) => {
         const el = e.composedPath()[0] as HTMLElement;
         const tag = el?.tagName;
@@ -673,9 +741,33 @@ export class ShaderRitualApp extends LitElement {
         if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey) {
           this.showCode = !this.showCode;
         }
+        if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          this.toggleFullscreen();
+        }
       });
     }
   }
+
+  /**
+   * Real page fullscreen, not the window's green button. Only this hides the
+   * browser's own bars, including the "Sharing … to this tab" bar Chrome pins
+   * to a tab that receives a shared tab, which a page cannot otherwise remove.
+   * Needs a key press or click in this window; another window cannot ask.
+   */
+  private toggleFullscreen = () => {
+    const doc = document as any;
+    const on = doc.fullscreenElement || doc.webkitFullscreenElement;
+    if (on) {
+      (doc.exitFullscreen || doc.webkitExitFullscreen)?.call(doc);
+      return;
+    }
+    const el = document.documentElement as any;
+    const go = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!go) return;
+    Promise.resolve(go.call(el, { navigationUI: 'hide' })).catch((err: any) => {
+      this.error = `Fullscreen was refused: ${err?.message || err}`;
+    });
+  };
 
   updated() {
     // Render window: keep the code editor in sync with the active shader's
@@ -2221,6 +2313,16 @@ export class ShaderRitualApp extends LitElement {
           <button class="vis-toggle ${c.visible ? 'on' : 'off'}"
             @click=${() => this.updateConfig('model.capture.visible', !c.visible)}>${c.visible ? 'SHOWN' : 'HIDDEN'}</button>
         </div>
+        ${c.source === 'screen'
+          ? html`<div class="element-desc" style="margin-bottom:8px;">
+              Sharing a browser tab makes Chrome pin a "Sharing … to this tab"
+              bar to the tab that asked for it. Start the share from the
+              <strong>detached</strong> panel and the bar lands there instead,
+              leaving the render window clean. Keep the panel open while
+              sharing. Press <strong>F</strong> or double-click the visuals
+              for page fullscreen.
+            </div>`
+          : ''}
         ${this.renderSlider('Capture opacity', 'model.capture.opacity', 0, 1, 0.05)}
         ${this.renderSlider('Capture scale', 'model.capture.scale', 0.1, 4, 0.1)}
         <div class="control-row">
@@ -2897,6 +2999,8 @@ export class ShaderRitualApp extends LitElement {
         ${this.renderSettings()}
         <div id="status">${this.error || this.status}</div>
         <shader-ritual-view .config=${this.config} .inputNode=${this.audioNode}
+          title="Double-click or press F for fullscreen"
+          @dblclick=${this.toggleFullscreen}
           @parts-changed=${this.onPartsChanged}></shader-ritual-view>
       </div>
     `;
