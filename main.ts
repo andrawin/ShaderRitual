@@ -3161,24 +3161,24 @@ OSCdef(\\srDirt, { |msg, time|
   private renderShareNote() {
     const box = (body: unknown) =>
       html`<div class="element-desc" style="margin-bottom:8px;">${body}</div>`;
-    if (!this.isController) {
-      return box(html`Chrome pins a "Sharing … to this tab" bar to the window
-        that starts a tab share, and fullscreen keeps it. To keep it off the
-        visuals, detach the panel and start the share there.`);
+    // Sharing a Chrome tab puts a "Sharing …" bar on every tab, the visuals
+    // included, and fullscreen keeps it. A shared window gets only a small
+    // floating box with a Hide button.
+    const tip = html`For clean visuals, share a <strong>window</strong>, not a
+      Chrome tab: drag the tab (strudel, say) out into its own window, then
+      pick it under <strong>Window</strong> in Chrome's picker and click
+      <strong>Hide</strong> on the little box. A tab share makes Chrome pin a
+      sharing bar across every tab, even in fullscreen.`;
+    if (this.isController && !this.renderWindow()) {
+      return box(html`${tip}<br /><br /><strong>This panel can't reach the render
+        window</strong>, so a share starts there. Open the panel with the
+        render window's Detach button.`);
     }
-    if (!this.renderWindow()) {
-      return box(html`<strong>This panel can't reach the render window</strong>,
-        so a share starts there and Chrome's sharing bar lands on the visuals.
-        Close this panel and open it again with the render window's Detach
-        button.`);
+    if (this.isController && this.isCapturing && this.sharedHere) {
+      return box(html`${tip}<br /><br />Shared from this panel: keep this window
+        open, as closing it ends the share.`);
     }
-    if (this.isCapturing && this.sharedHere) {
-      return box(html`Shared from this panel: Chrome's sharing bar sits on this
-        window, not the visuals. Keep this window open; closing it ends the
-        share.`);
-    }
-    return box(html`A share started here keeps Chrome's sharing bar on this
-      panel and off the visuals. Keep this window open while sharing.`);
+    return box(tip);
   }
 
   private renderCaptureSection() {
