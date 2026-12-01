@@ -15,3 +15,8 @@ tools/source/control-room.glb
 tools/source/ocean.glb
 tools/source/engine-room.glb
 __pycache__/
+# Gut Farm's hall is a ripped game asset (FNAF: Security Breach): kept off
+# GitHub. The source GLB and the prepared scene live only on the machines
+# that use them; tools/prep-gut-farm.py rebuilds the scene from the source.
+tools/source/fazer-server-room.glb
+public/scenes/gut-farm.glb

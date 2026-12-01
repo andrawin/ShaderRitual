@@ -312,6 +312,15 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   (textures and geometry compressed, the scan decimated, the Seawall town
   wrecked by a landslide in `tools/wreck-seawall.py`) by `tools/prep-scenes.py`;
   the Engine Room's cables were hung by `tools/engine-cables.py`.
+- **Gut Farm** extends Leviathan: its carcass (credited above) joined by
+  `tools/prep-gut-farm.py` to a server room from *Five Nights at Freddy's:
+  Security Breach* (Steel Wool Studios), ripped to Sketchfab. That hall is not
+  ours to share, so neither it (`tools/source/fazer-server-room.glb`) nor the
+  prepared scene (`public/scenes/gut-farm.glb`) is in the repo; put the
+  source in place and run the script (then `gltf-transform weld`, `simplify
+  --ratio 0.5 --error 0.0005` and `meshopt`) to build it. The walk was
+  planned with `tools/walk-survey.py` and `tools/walk-plan.py`
+  (`tools/gut-farm-walk.json`, `shaders/gut-farm-path.json`).
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);
