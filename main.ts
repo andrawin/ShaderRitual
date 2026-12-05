@@ -298,6 +298,17 @@ export class ShaderRitualApp extends LitElement {
     else await this.startCapture();
   };
 
+  /**
+   * The view gave up waiting for frames from a live camera: open it afresh.
+   * startCapture swaps the new stream in before stopping the old one. Only a
+   * camera: a screen share needs a click, and a still window is not stalled.
+   */
+  private reopenStalledCamera = () => {
+    if (!this.isMain || !this.isCapturing || this.captureBusy) return;
+    if (this.config.model.capture.source !== 'camera') return;
+    this.startCapture();
+  };
+
   /** The render window that opened this panel, if it is ours and reachable. */
   private renderWindow(): any {
     try {
@@ -4047,6 +4058,7 @@ OSCdef(\\srDirt, { |msg, time|
         <div id="status">${this.error || this.status}</div>
         <shader-ritual-view .config=${this.config} .inputNode=${this.audioNode}
           @dblclick=${this.toggleFullscreen}
+          @capture-stalled=${this.reopenStalledCamera}
           @parts-changed=${this.onPartsChanged}></shader-ritual-view>
       </div>
     `;

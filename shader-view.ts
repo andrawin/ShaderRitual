@@ -461,6 +461,12 @@ export class ShaderRitualView extends LitElement {
   private _captureStream: MediaStream | null = null;
   private captureFrameReady = false; // a new video frame is waiting to upload
   private lastCaptureUpload = 0;
+  // Capture watchdog (see watchCapture).
+  private captureLastFrame = 0; // when the capture video last delivered a frame
+  private captureFrameCount = 0;
+  private captureStallStep = 0;
+  private captureWatchAt = 0;
+  private captureArm: (() => void) | null = null; // re-arms the frame callback
 
   private lastFrame = performance.now();
   private animTime = 0;
@@ -1378,6 +1384,7 @@ void main(){
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
+    if (this.captureVideo) this.watchCapture(now);
 
     this.frameConfig = null;
     if (this.signals) {
@@ -2529,13 +2536,24 @@ void main(){
       const v = video as any;
       const hasRvfc = typeof v.requestVideoFrameCallback === 'function';
       this.captureFrameReady = !hasRvfc;
+      this.captureLastFrame = performance.now();
+      this.captureArm = null;
       if (hasRvfc) {
+        let id = 0;
         const onFrame = () => {
           if (this.captureVideo !== video) return; // stream replaced
           this.captureFrameReady = true;
-          v.requestVideoFrameCallback(onFrame);
+          this.captureLastFrame = performance.now();
+          this.captureStallStep = 0;
+          id = v.requestVideoFrameCallback(onFrame);
         };
-        v.requestVideoFrameCallback(onFrame);
+        // Re-arming cancels the pending callback first, so the chain never
+        // doubles up.
+        this.captureArm = () => {
+          if (id) v.cancelVideoFrameCallback?.(id);
+          id = v.requestVideoFrameCallback(onFrame);
+        };
+        this.captureArm();
       }
 
       (tex as any).update = () => {
@@ -2550,6 +2568,49 @@ void main(){
       };
     } else {
       this.captureUniforms.tCap.value = null;
+    }
+  }
+
+  /**
+   * Keeps a live camera from freezing on its last frame. A camera sends
+   * frames all the time, so a long silence on a live track means something
+   * stalled: Chrome paused the hidden video, the frame callbacks stopped, or
+   * the camera went quiet. Each step is tried once before the next:
+   * resume and re-arm, then rebuild the video, then ask for the camera to be
+   * reopened (every 10s while it stays silent). A shared window is only
+   * resumed if paused: one that does not change sends no frames at all.
+   */
+  private watchCapture(now: number) {
+    if (now - this.captureWatchAt < 500) return;
+    this.captureWatchAt = now;
+    const video = this.captureVideo;
+    const track = this._captureStream?.getVideoTracks()[0];
+    if (!video || !track || track.readyState !== 'live') return; // ended: main stops it
+    if (video.paused) video.play().catch(() => {});
+    if (!this.captureArm) {
+      // No frame callbacks in this browser: count decoded frames instead.
+      const n = (video as any).getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
+      if (n !== this.captureFrameCount) {
+        this.captureFrameCount = n;
+        this.captureLastFrame = now;
+        this.captureStallStep = 0;
+      }
+    }
+    if ('displaySurface' in track.getSettings()) return; // a screen share
+    const quiet = now - this.captureLastFrame;
+    if (this.captureStallStep === 0 && quiet > 1500) {
+      console.warn('[capture] camera quiet for 1.5s: resuming the video');
+      this.captureStallStep = 1;
+      this.captureArm?.();
+    } else if (this.captureStallStep === 1 && quiet > 3500) {
+      console.warn('[capture] camera still quiet: rebuilding the video');
+      this.captureStallStep = 2;
+      this.initCapture(); // same stream, fresh element; resets the clock
+    } else if (this.captureStallStep >= 2 && quiet > (this.captureStallStep === 2 ? 3500 : 10000)) {
+      console.warn('[capture] camera still quiet: reopening it');
+      this.captureStallStep = 3;
+      this.captureLastFrame = now; // wait a while before asking again
+      this.dispatchEvent(new CustomEvent('capture-stalled', { bubbles: true, composed: true }));
     }
   }
 
