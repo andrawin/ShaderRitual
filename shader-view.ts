@@ -2502,6 +2502,7 @@ void main(){
     if (this.captureVideo) {
       this.captureVideo.pause();
       this.captureVideo.srcObject = null;
+      this.captureVideo.remove();
       this.captureVideo = null;
     }
     if (this.captureTexture) {
@@ -2518,6 +2519,13 @@ void main(){
       video.muted = true;
       video.playsInline = true;
       video.autoplay = true;
+      // On the page, if all but invisible: Chrome can throttle or pause a
+      // video that is not in the document, which froze the camera after a
+      // few minutes. Two pixels in the corner, fully transparent to clicks.
+      video.setAttribute('aria-hidden', 'true');
+      video.style.cssText =
+        'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;';
+      document.body.appendChild(video);
       this.captureVideo = video;
       try {
         await video.play();

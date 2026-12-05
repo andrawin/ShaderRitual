@@ -306,7 +306,30 @@ export class ShaderRitualApp extends LitElement {
   private reopenStalledCamera = () => {
     if (!this.isMain || !this.isCapturing || this.captureBusy) return;
     if (this.config.model.capture.source !== 'camera') return;
-    this.startCapture();
+    this.startCapture('its frames stopped');
+  };
+
+  /**
+   * The camera's track ended under us: unplugged, taken by the system, or a
+   * Continuity Camera that went to sleep. Reopen it a few times before giving
+   * up, so a hiccup does not switch the capture off.
+   */
+  private cameraRecovering = false;
+  private cameraDropped = async () => {
+    if (this.cameraRecovering || !this.isCapturing) return;
+    this.cameraRecovering = true;
+    console.warn('[capture] the camera dropped out: reopening it');
+    try {
+      for (const wait of [500, 2000, 5000]) {
+        await new Promise((r) => setTimeout(r, wait));
+        if (!this.isCapturing || this.config.model.capture.source !== 'camera') return;
+        if (await this.startCapture('it dropped out')) return;
+      }
+      this.stopCapture();
+      this.error = 'The camera disconnected and did not come back. Check it, then press Start Camera.';
+    } finally {
+      this.cameraRecovering = false;
+    }
   };
 
   /** The render window that opened this panel, if it is ours and reachable. */
@@ -365,14 +388,25 @@ export class ShaderRitualApp extends LitElement {
   /** The detached panel a shared stream came from; the share ends with it. */
   private captureOwner: Window | null = null;
 
-  private async startCapture() {
-    if (this.captureBusy) return;
+  /**
+   * Open the capture. With `reopen` (why), this is the camera being reopened
+   * while it runs: a failure then leaves the current capture as it is and
+   * returns false, for the caller to try again, rather than switching it off.
+   */
+  private async startCapture(reopen?: string): Promise<boolean> {
+    if (this.captureBusy) return false;
     this.captureBusy = true;
     const c = this.config.model.capture;
     try {
-      this.error = '';
+      if (!reopen) this.error = '';
       const stream = c.source === 'camera' ? await this.openCamera() : await this.openScreen();
-      if (!stream) return;
+      if (!stream) return false;
+      if (reopen && !this.isCapturing) {
+        // Stopped while it was reopening: leave it stopped.
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      if (reopen) console.warn(`[capture] camera reopened (${reopen})`);
       // A stream that was replaced while this one was opening is dropped.
       this.captureStream?.getTracks().forEach((t) => t.stop());
       this.captureStream = stream;
@@ -380,14 +414,27 @@ export class ShaderRitualApp extends LitElement {
       this.isCapturing = true;
       this.captureKey = `${c.source}|${c.source === 'camera' ? c.cameraId : ''}`;
       this.viewEl?.setCaptureStream?.(stream);
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      const track = stream.getVideoTracks()[0];
+      track?.addEventListener('ended', () => {
         // Only if it is still the live one — a camera swap ends the old track.
         if (this.captureStream !== stream) return;
-        this.stopCapture();
+        if (c.source === 'camera') this.cameraDropped();
+        else this.stopCapture();
       });
-      if (c.source === 'camera') this.refreshCameras();
+      if (c.source === 'camera') {
+        // Logged so a freeze or drop on a real camera can be told apart.
+        track?.addEventListener('mute', () => console.warn('[capture] the camera muted its track'));
+        track?.addEventListener('unmute', () => console.warn('[capture] the camera unmuted its track'));
+        this.refreshCameras();
+      }
+      if (reopen) this.error = '';
+      return true;
     } catch (err: any) {
       const name = err?.name || '';
+      if (reopen) {
+        console.warn(`[capture] reopening the camera failed (${name || err}); keeping the current feed`);
+        return false;
+      }
       this.error =
         name === 'NotAllowedError'
           ? `${c.source === 'camera' ? 'Camera' : 'Screen capture'} permission was refused.`
@@ -397,6 +444,7 @@ export class ShaderRitualApp extends LitElement {
               ? 'The camera is in use by another app.'
               : `Capture failed: ${err?.message || err}`;
       this.isCapturing = false;
+      return false;
     } finally {
       this.captureBusy = false;
     }
@@ -471,8 +519,14 @@ export class ShaderRitualApp extends LitElement {
     // does not always say so with an 'ended' event.
     try {
       const track = this.captureStream?.getVideoTracks()[0];
-      if ((track && track.readyState === 'ended') || this.captureOwner?.closed) {
+      if (this.captureOwner?.closed) {
         this.stopCapture();
+        return;
+      }
+      if (track && track.readyState === 'ended') {
+        // A camera that dropped out gets reopened; anything else is over.
+        if (!this.captureOwner && this.config.model.capture.source === 'camera') this.cameraDropped();
+        else this.stopCapture();
         return;
       }
     } catch {
