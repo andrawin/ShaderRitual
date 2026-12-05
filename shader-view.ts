@@ -2509,6 +2509,10 @@ void main(){
       this.captureTexture = null;
     }
     if (this._captureStream) {
+      // Before the video is visible to the watchdog, with two seconds' grace:
+      // a camera can take a moment to send its first frame, and that is not
+      // a stall.
+      this.captureLastFrame = performance.now() + 2000;
       const video = document.createElement('video');
       video.srcObject = this._captureStream;
       video.muted = true;
@@ -2536,7 +2540,6 @@ void main(){
       const v = video as any;
       const hasRvfc = typeof v.requestVideoFrameCallback === 'function';
       this.captureFrameReady = !hasRvfc;
-      this.captureLastFrame = performance.now();
       this.captureArm = null;
       if (hasRvfc) {
         let id = 0;
