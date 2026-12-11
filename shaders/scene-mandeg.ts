@@ -22,8 +22,8 @@ import { beatPulse, hash, imageHead, linColour, option, react, sceneBuffer, show
  * frame-feedback trails stay too. Around them: the press kit's tangle of
  * red and teal beams, the VJ laser fans sweeping, and a swarm of orbs or
  * small brains. The image pass splits red from cyan like the anaglyph brain
- * on the cover, tears rows apart on big hits (ERR.RGB) and dithers to the
- * press kit's speckle.
+ * on the cover, can tear rows apart (ERR.RGB; off by default) and dithers
+ * to the press kit's speckle.
  *
  * Elements:
  *   view     -> Orbit (round the brain), Tumble (the Mandala's double spin),
@@ -31,12 +31,13 @@ import { beatPulse, hash, imageHead, linColour, option, react, sceneBuffer, show
  *   brain    -> flesh colour and brightness; it flashes and swells on the beat
  *   synapse  -> the creases firing in waves; more signal, more fire
  *   rim      -> the cyan edge light (and the teal beams of the net)
- *   columns  -> the Mandala's light columns, rising with the signal
- *   net      -> the laser net, thrown again every bar
- *   fans     -> the VJ laser fans; the signal drives the sweep
+ *   columns  -> the Mandala's light columns     } switched on by the signal
+ *   net      -> the laser net, a new throw each time } and off in the quiet;
+ *   fans     -> the VJ laser fans, sweeping        } the level keeps them on
  *   swarm    -> Orbs, Brains or Both circling the brain
  *   orbs     -> their colour; they light the brain as they pass
- *   split    -> the red/cyan split; on big hits, rows tear sideways
+ *   split    -> the red/cyan split, wider on the hits
+ *   tear     -> rows torn sideways (ERR.RGB); off by default
  *   trails   -> the Mandala's frame feedback, smearing the light
  *   stipple  -> the press kit's dithered speckle
  *   bloom    -> how far the light spills
@@ -250,6 +251,32 @@ function makeBeams(count: number, core = 0.011, halo = 0.03) {
   };
 }
 
+/**
+ * A laser's switch: on while the signal is over the threshold, held a moment
+ * so it does not chatter, snapping on and fading off fast. `rises` counts the
+ * times it came on, and `since` is how long ago it last did. It keeps wall
+ * time, not the scene's clock, which slows when the music is quiet: a laser
+ * should snap with the sound.
+ */
+function makeGate(threshold: number, hold = 0.12) {
+  let level = 0, heldUntil = -1, wasOn = false, rises = 0, onAt = 0, last = -1;
+  return {
+    update(v: number): number {
+      const t = performance.now() / 1000;
+      const dt = last < 0 ? 0 : Math.min(0.1, t - last);
+      last = t;
+      if (v > threshold) heldUntil = t + hold;
+      const on = t < heldUntil;
+      if (on && !wasOn) { rises++; onAt = t; }
+      wasOn = on;
+      level = on ? 1 : level * Math.exp(-dt * 14);
+      return level;
+    },
+    get rises() { return rises; },
+    since() { return performance.now() / 1000 - onAt; },
+  };
+}
+
 /* -------------------------------- Orbs -------------------------------- */
 
 const orbVertex = /* glsl */ `
@@ -426,6 +453,8 @@ function setupMandeg(root: THREE.Object3D): SceneRuntime {
   const look = new THREE.Vector3();
   let lastT = 0;
   let pulse = 0;
+  // The lasers come on with the music and go off in the quiet.
+  const colGate = makeGate(0.35), netGate = makeGate(0.3), fanGate = makeGate(0.3);
   let lastBeat = -1;
 
   const runtime: SceneRuntime = {
@@ -506,12 +535,13 @@ function setupMandeg(root: THREE.Object3D): SceneRuntime {
       // The Mandala's light columns: a triangle of beams, stacked level on
       // level, rising and falling with the signal; flaring on the beat.
       const cv = shown(u, 'columns') ? react(u, 'columns') : 0;
+      const cOn = colGate.update(cv);
       const height = 0.4 + Math.min(1.6, cv) * 2.6;
       const turn = t * 0.12;
       for (let l = 0; l < LEVELS; l++) {
         const y = (l - (LEVELS - 1) / 2) * 0.5;
         const on = Math.max(0, Math.min(1, (height - Math.abs(y)) * 2));
-        const k = cv * on * (1.0 + pulse * 2.0) * (0.75 + 0.25 * Math.sin(t * 7 + l * 1.3));
+        const k = cOn * (0.6 + Math.min(1.2, cv) * 0.6) * on * (1.0 + pulse * 2.0) * (0.75 + 0.25 * Math.sin(t * 7 + l * 1.3));
         for (let s = 0; s < 3; s++) {
           const ang = turn + (s * Math.PI * 2) / 3;
           const R = 2.25;
@@ -523,15 +553,15 @@ function setupMandeg(root: THREE.Object3D): SceneRuntime {
         }
       }
       columns.done();
-      columns.group.visible = cv > 0.001;
+      columns.group.visible = cOn > 0.002;
 
       // The net: long beams thrown through and round the brain, a new throw
-      // every bar; alternating red and teal, flickering with the signal.
+      // each time it comes on; alternating red and teal, flickering.
       const nv = shown(u, 'net') ? react(u, 'net') : 0;
-      const bar = Math.floor(beatF / 4);
-      const fresh = Math.exp(-((beatF / 4) - bar) * 3);
+      const nOn = netGate.update(nv);
+      const fresh = Math.exp(-netGate.since() * 4);
       for (let i = 0; i < NET; i++) {
-        const s = bar * 131 + i * 17.3;
+        const s = netGate.rises * 131 + i * 17.3;
         p.set(hash(s + 1) - 0.5, (hash(s + 2) - 0.5) * 0.8, hash(s + 3) - 0.5).multiplyScalar(3.4);
         d.set(hash(s + 4) - 0.5, (hash(s + 5) - 0.5) * 0.7, hash(s + 6) - 0.5).normalize();
         // A slow drift, so a held throw still moves.
@@ -539,16 +569,17 @@ function setupMandeg(root: THREE.Object3D): SceneRuntime {
         a.copy(p).addScaledVector(d, -16);
         b.copy(p).addScaledVector(d, 16);
         const flick = 0.55 + 0.45 * Math.sin(t * (5 + hash(s + 7) * 9) + i);
-        const k = nv * flick * (0.7 + fresh * 1.2);
+        const k = nOn * (0.5 + Math.min(1.2, nv) * 0.5) * flick * (0.7 + fresh * 1.2);
         net.set(i, a, b, i % 3 === 2 ? cR : cN, k);
       }
       net.done();
-      net.group.visible = nv > 0.001;
+      net.group.visible = nOn > 0.002;
 
       // The fans: colour, and a sweep the signal drives.
       const fv = shown(u, 'fans') ? react(u, 'fans') : 0;
-      for (const m of fanMats) m.uniforms.uColor.value.copy(cF).multiplyScalar(fv * 0.45 * (1 + pulse * 0.6));
-      fans.visible = fv > 0.001;
+      const fOn = fanGate.update(fv);
+      for (const m of fanMats) m.uniforms.uColor.value.copy(cF).multiplyScalar(fOn * (0.3 + Math.min(1.2, fv) * 0.25) * (1 + pulse * 0.6));
+      fans.visible = fOn > 0.002;
       mixer?.update(dt * (0.4 + Math.min(2, fv) * 0.8));
 
       trailsOn = shown(u, 'trails') && react(u, 'trails') > 0.01;
@@ -624,6 +655,8 @@ function setupMandeg(root: THREE.Object3D): SceneRuntime {
 const imageShader = `${imageHead}
 uniform float split_react;
 uniform float split_visible;
+uniform float tear_react;
+uniform float tear_visible;
 uniform float stipple_react;
 uniform float stipple_visible;
 float h21(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 45758.5453); }
@@ -633,7 +666,7 @@ void main(){
   // ERR.RGB: on big hits, rows of the frame tear sideways.
   float tick = floor(iTime * 12.0);
   float band = floor(uv.y * 42.0);
-  float hard = clamp(sp - 0.45, 0.0, 1.0);
+  float hard = tear_visible * clamp(tear_react, 0.0, 1.0);
   float tear = step(1.0 - hard * 0.35, h21(vec2(band, tick)));
   uv.x += tear * (h21(vec2(band, tick + 7.0)) - 0.5) * 0.08;
   // Red one way, cyan the other, like the brain on the sleeve.
@@ -676,12 +709,13 @@ export const mandeg: ShaderDef = {
     { id: 'brain', name: 'Brain', description: 'Flesh colour and brightness. On the kick it flashes and swells.', defaultBand: 'low', defaultAmount: 0.8, defaultLevel: 0.5, canHide: false, defaultVisible: true, defaultColor: '#ff5a46' },
     { id: 'synapse', name: 'Synapses', description: 'The creases firing in waves through the brain. More signal, more fire.', defaultBand: 'mid', defaultAmount: 1.2, defaultLevel: 0.3, canHide: true, defaultVisible: true, defaultColor: '#ffe94a' },
     { id: 'rim', name: 'Edge', description: 'The cyan edge light, as on the sleeve; also the teal beams in the net and the Mandala orb.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.7, canHide: false, defaultVisible: true, defaultColor: '#19e6d2' },
-    { id: 'columns', name: 'Light Columns', description: 'The Mandala\'s lasers: a triangle of beams stacked round the brain, rising with the signal and flaring on the beat.', defaultBand: 'low', defaultAmount: 1.0, defaultLevel: 0.35, canHide: true, defaultVisible: true, defaultColor: '#39ff6a' },
-    { id: 'net', name: 'Laser Net', description: 'Long beams thrown through and round the brain, red and teal, a new throw every bar; flickering with the signal.', defaultBand: 'high', defaultAmount: 1.0, defaultLevel: 0.45, canHide: true, defaultVisible: true, defaultColor: '#ff1a2e' },
-    { id: 'fans', name: 'Laser Fans', description: 'VJ laser fans sweeping round the rig; the signal drives the sweep.', defaultBand: 'mid', defaultAmount: 0.8, defaultLevel: 0.3, canHide: true, defaultVisible: true, defaultColor: '#1e64ff' },
+    { id: 'columns', name: 'Light Columns', description: 'The Mandala\'s lasers: a triangle of beams stacked round the brain. They switch on when the signal passes a third, standing taller the louder it is, and off in the quiet. Raise the level to keep them on.', defaultBand: 'low', defaultAmount: 1.2, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#39ff6a' },
+    { id: 'net', name: 'Laser Net', description: 'Long beams thrown through and round the brain, red and teal. They switch on with the signal, in a new throw each time, and off in the quiet. Raise the level to keep them on.', defaultBand: 'high', defaultAmount: 1.2, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#ff1a2e' },
+    { id: 'fans', name: 'Laser Fans', description: 'VJ laser fans sweeping round the rig. They switch on with the signal and off in the quiet; the louder, the faster the sweep. Raise the level to keep them on.', defaultBand: 'mid', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#1e64ff' },
     { id: 'swarm', name: 'Swarm', description: 'What circles the brain: orbs, small brains, or both.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 5 / SWARM.length, canHide: false, defaultVisible: true, options: SWARM },
     { id: 'orbs', name: 'Orbs', description: 'Colour and glow of the swarm. The orbs light the brain as they pass. Hide to clear them away.', defaultBand: 'mid', defaultAmount: 0.8, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff2bd6' },
-    { id: 'split', name: 'RGB Split', description: 'Red one way, cyan the other. Past halfway, rows of the frame tear sideways on the hits. Put it on the kick.', defaultBand: 'low', defaultAmount: 0.8, defaultLevel: 0.15, canHide: true, defaultVisible: true },
+    { id: 'split', name: 'RGB Split', description: 'Red one way, cyan the other, wider on the hits. Put it on the kick.', defaultBand: 'low', defaultAmount: 0.8, defaultLevel: 0.15, canHide: true, defaultVisible: true },
+    { id: 'tear', name: 'Glitch Tear', description: 'Rows of the frame torn sideways, ERR.RGB style. Off by default: raise the level, or give it a band and an amount to tear on the hits.', defaultBand: 'low', defaultAmount: 0, defaultLevel: 0, canHide: true, defaultVisible: true },
     { id: 'trails', name: 'Feedback Trails', description: 'The Mandala\'s frame feedback: light smearing as it moves. React lengthens the smear.', defaultBand: 'mid', defaultAmount: 0.4, defaultLevel: 0.3, canHide: true, defaultVisible: true },
     { id: 'stipple', name: 'Stipple', description: 'The press kit\'s speckle: the picture dithered to grit.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.1, canHide: true, defaultVisible: true },
     { id: 'bloom', name: 'Bloom', description: 'How far the light spills.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.5, canHide: false, defaultVisible: true },
