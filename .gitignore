@@ -15,3 +15,5 @@ tools/source/control-room.glb
 tools/source/ocean.glb
 tools/source/engine-room.glb
 __pycache__/
+# The brain for tools/prep-mandeg.mjs (4.6 MB); its prepared copy is in public/scenes/mandeg.glb.
+tools/source/rotten-brain.glb

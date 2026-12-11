@@ -75,6 +75,7 @@ import { neapolis } from './shaders/scene-neapolis';
 import { leviathan } from './shaders/scene-leviathan';
 import { seawall } from './shaders/scene-seawall';
 import { engineRoom } from './shaders/scene-engine-room';
+import { mandeg } from './shaders/scene-mandeg';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -140,6 +141,7 @@ export const SHADERS: ShaderDef[] = [
   leviathan,
   seawall,
   engineRoom,
+  mandeg,
 ];
 
 /** Fresh camera / motion rig defaults. */

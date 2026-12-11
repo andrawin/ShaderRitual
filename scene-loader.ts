@@ -42,7 +42,11 @@ export function loadSceneGLB(url: string): Promise<THREE.Object3D> {
   return p.then(
     (buf) =>
       new Promise<THREE.Object3D>((resolve, reject) => {
-        getLoader().parse(buf, '', (gltf) => resolve(gltf.scene), reject);
+        getLoader().parse(buf, '', (gltf) => {
+          // Keep the file's animations with the tree, for a scene to play.
+          gltf.scene.animations = gltf.animations;
+          resolve(gltf.scene);
+        }, reject);
       }),
   );
 }
