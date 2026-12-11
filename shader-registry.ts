@@ -73,6 +73,7 @@ import { neonCity } from './shaders/scene-neon-city';
 import { office } from './shaders/scene-office';
 import { neapolis } from './shaders/scene-neapolis';
 import { leviathan } from './shaders/scene-leviathan';
+import { gutFarm } from './shaders/scene-gut-farm';
 import { seawall } from './shaders/scene-seawall';
 import { engineRoom } from './shaders/scene-engine-room';
 import { mandeg } from './shaders/scene-mandeg';
@@ -139,6 +140,7 @@ export const SHADERS: ShaderDef[] = [
   office,
   neapolis,
   leviathan,
+  gutFarm,
   seawall,
   engineRoom,
   mandeg,
