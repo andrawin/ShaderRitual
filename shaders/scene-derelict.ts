@@ -194,8 +194,8 @@ function setupDerelict(root: THREE.Object3D): SceneRuntime {
   let pulse = 0;
   let shatter = 0;
   // A sweep or a shatter is a hit on its signal: each time it comes up.
-  const scanGate = makeGate(0.5, 0.05), shatterGate = makeGate(0.6, 0.05);
-  let scanRises = 0, shatterRises = 0;
+  const scanGate = makeGate(0.5, 0.05), shatterGate = makeGate(0.75, 0.05);
+  let scanRises = 0, shatterRises = 0, shatterAt = -10;
   let bufH = 512;
 
   // A point along the hall's length, s from 0 to 1, at a height and an offset across.
@@ -228,13 +228,14 @@ function setupDerelict(root: THREE.Object3D): SceneRuntime {
       (uniforms.uMemCol.value as THREE.Color).copy(cM);
       uniforms.uMem.value = react(u, 'memory') * 0.35;
 
-      // The pulse: a new one each time the scan signal hits (not more than
-      // one in 0.6 s), out to the far end of the hall in three seconds.
+      // The pulse: a new one each time the scan signal hits, but not more
+      // than one a bar (2.2 s), out to the far end of the hall in three
+      // seconds. On "Jago Kandang" the Kick passes a half on most beats.
       const sv = shown(u, 'scan') ? react(u, 'scan') : 0;
       scanGate.update(sv);
       if (scanGate.rises !== scanRises) {
         scanRises = scanGate.rises;
-        if (now - scanStart > 0.6) scanStart = now;
+        if (now - scanStart > 2.2) scanStart = now;
       }
       const run = (now - scanStart) / 3.0;
       uniforms.uScanR.value = run * len * 0.9;
@@ -258,7 +259,11 @@ function setupDerelict(root: THREE.Object3D): SceneRuntime {
       shatter *= Math.exp(-wdt * 2.5);
       if (shatterGate.rises !== shatterRises) {
         shatterRises = shatterGate.rises;
-        shatter = Math.max(shatter, 0.5 + Math.min(1, shv - 0.6));
+        // Not more than one in 4 s, or the building never stands.
+        if (now - shatterAt > 4) {
+          shatterAt = now;
+          shatter = Math.max(shatter, 0.5 + Math.min(1, shv - 0.75));
+        }
       }
       uniforms.uShatter.value = Math.min(1.5, shatter);
       uniforms.uDecay.value = shown(u, 'decay') ? Math.min(1, react(u, 'decay')) : 0;
@@ -362,10 +367,10 @@ export const derelict: ShaderDef = {
   elements: [
     { id: 'route', name: 'Route', description: 'Walk the length of the hall at eye height and back, fly it under the roof, or circle the whole building from outside like a ghost.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / ROUTES.length, canHide: false, defaultVisible: true, options: ROUTES },
     { id: 'torch', name: 'Torch', description: 'The camera\'s torch: colour, and how far it reaches. Where it lands, the scan shows its own colours.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.8, canHide: true, defaultVisible: true, defaultColor: '#fff1d6' },
-    { id: 'scan', name: 'LiDAR Scan', description: 'A sweep racing down the hall, lighting the points it passes. A new one starts each time the signal hits (passes a half). Put it on the Kick.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#3dffb0' },
+    { id: 'scan', name: 'LiDAR Scan', description: 'A sweep racing down the hall, lighting the points it passes. A new one starts when the signal hits (passes a half), not more than one a bar. Put it on the Kick.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#3dffb0' },
     { id: 'lamps', name: 'Tubes', description: 'Fluorescent tubes stuttering under the roof; the signal keeps them on longer, and they flash on the beat.', defaultBand: 'mid', defaultAmount: 0.8, defaultLevel: 0.25, canHide: true, defaultVisible: true, defaultColor: '#d8f0ff' },
     { id: 'memory', name: 'Memory', description: 'What the dark leaves of the building: its shape, cold and faint. Colour, and how much.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.5, canHide: false, defaultVisible: true, defaultColor: '#2a4a7a' },
-    { id: 'shatter', name: 'Shatter', description: 'On the hard hits (the signal past 0.6) the points blow apart and settle back over a second. Put it on the Kick.', defaultBand: 'sig1', defaultAmount: 0.9, defaultLevel: 0, canHide: true, defaultVisible: true },
+    { id: 'shatter', name: 'Shatter', description: 'On the hard hits (the signal past 0.75) the points blow apart and settle back, not more than once in four seconds. On the Snare by default, so it comes with the drums and not in the breaks.', defaultBand: 'sig2', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true },
     { id: 'decay', name: 'Decay', description: 'Points dropping out, the building crumbling. More of the signal, more of them gone.', defaultBand: 'high', defaultAmount: 0.3, defaultLevel: 0.1, canHide: true, defaultVisible: true },
     { id: 'dust', name: 'Dust', description: 'Dust hanging in the air, caught in the torch.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.6, canHide: true, defaultVisible: true },
     { id: 'points', name: 'Points', description: 'Point size: small for a fine scan, big for a solid, chunky one.', defaultBand: 'none', defaultAmount: 0.2, defaultLevel: 0.4, canHide: false, defaultVisible: true },

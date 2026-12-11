@@ -332,6 +332,11 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/): a laser scan,
   thinned from 3.4 to 1.3 million points and compressed by
   `tools/prep-factory.mjs`.
+- **Substation** uses "[Power Grid Facility](https://sketchfab.com/3d-models/power-grid-facility-2d5639b86cf144b48da7e04a8bf79ab1)"
+  by [Air Digital Photogrammetry](https://sketchfab.com/AirDigitalca), licensed
+  [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/): a photoscan,
+  simplified to a quarter of its 2 million triangles, its textures brought to
+  4096 in WebP and compressed by `tools/prep-power-grid.mjs`.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);

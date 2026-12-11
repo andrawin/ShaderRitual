@@ -78,6 +78,7 @@ import { seawall } from './shaders/scene-seawall';
 import { engineRoom } from './shaders/scene-engine-room';
 import { mandeg } from './shaders/scene-mandeg';
 import { derelict } from './shaders/scene-derelict';
+import { substation } from './shaders/scene-substation';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -146,6 +147,7 @@ export const SHADERS: ShaderDef[] = [
   engineRoom,
   mandeg,
   derelict,
+  substation,
 ];
 
 /** Fresh camera / motion rig defaults. */
