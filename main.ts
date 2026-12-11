@@ -3558,6 +3558,23 @@ OSCdef(\\srDirt, { |msg, time|
     `;
   }
 
+  /**
+   * Put a shader's elements back to their defaults. Saved settings otherwise
+   * outlive a shader's changing defaults, such as a new mapping for a song.
+   */
+  private resetElements(shaderId: string) {
+    const def = getShader(shaderId);
+    if (def.id !== shaderId) return;
+    for (const el of def.elements) {
+      const base = `shaders.${shaderId}.elements.${el.id}`;
+      this.updateConfig(`${base}.band`, el.defaultBand);
+      this.updateConfig(`${base}.amount`, el.defaultAmount);
+      this.updateConfig(`${base}.level`, el.defaultLevel ?? 0);
+      this.updateConfig(`${base}.visible`, el.defaultVisible);
+      if (el.defaultColor) this.updateConfig(`${base}.color`, el.defaultColor);
+    }
+  }
+
   /** Apply a shader's preset palette. `key` is '<shaderId>:<index>'. */
   private applyPalette(key: string) {
     const cut = key.lastIndexOf(':');
@@ -3944,7 +3961,11 @@ OSCdef(\\srDirt, { |msg, time|
 
         <!-- ELEMENT -> AUDIO ALLOCATION (per shader) -->
         <div class="setting-group">
-          <span class="group-title">${def.name} · Element Allocation</span>
+          <span class="group-title" style="display:flex;align-items:center;justify-content:space-between;">
+            <span>${def.name} · Element Allocation</span>
+            <button class="mini" title="Put every element of this shader back to its defaults: band, amount, level, visibility and colour"
+              @click=${() => this.resetElements(def.id)}>Defaults</button>
+          </span>
           ${this.renderPalettes(def.id)}
           ${def.elements.map((el) => this.renderElement(def.id, el.id))}
         </div>
