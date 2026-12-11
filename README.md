@@ -327,6 +327,11 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   --ratio 0.5 --error 0.0005` and `meshopt`) to build it. The walk was
   planned with `tools/walk-survey.py` and `tools/walk-plan.py`
   (`tools/gut-farm-walk.json`, `shaders/gut-farm-path.json`).
+- **Derelict** uses "[Factory - 20mm](https://sketchfab.com/3d-models/factory-20mm-a4dce08a4aa647ccae2dcd77752de201)"
+  by [mark_mgs](https://sketchfab.com/mark_mgs), licensed
+  [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/): a laser scan,
+  thinned from 3.4 to 1.3 million points and compressed by
+  `tools/prep-factory.mjs`.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);

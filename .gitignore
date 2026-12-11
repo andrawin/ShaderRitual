@@ -22,3 +22,7 @@ tools/source/rotten-brain.glb
 # that use them; tools/prep-gut-farm.py rebuilds the scene from the source.
 tools/source/fazer-server-room.glb
 public/scenes/gut-farm.glb
+# Sources for tools/prep-factory.mjs and tools/prep-power-grid.mjs (135 MB and 97 MB);
+# links in README > Credits. Their prepared copies are in public/scenes/.
+tools/source/factory-20mm.glb
+tools/source/power-grid.glb

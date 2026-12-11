@@ -157,3 +157,119 @@ vec3 aces(vec3 x){
 }
 float grain(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + iTime) * 43758.5453); }
 `;
+
+/* ------------------------------- Beams -------------------------------- */
+
+// Additive laser light. Round beams (instanced cylinders) are brightest along
+// the middle and soft at the edge; flat ones (the fans) are lit evenly. Both
+// fade out close to the camera, where a beam would fill the screen as a slab.
+const beamVertex = /* glsl */ `
+#ifndef USE_INSTANCING_COLOR
+uniform vec3 uColor;
+#endif
+varying vec3 vC;
+varying float vFade;
+varying float vEdge;
+void main(){
+  mat4 m = modelMatrix;
+  #ifdef USE_INSTANCING
+  m = m * instanceMatrix;
+  #endif
+  vec4 mv = viewMatrix * (m * vec4(position, 1.0));
+  #ifdef USE_INSTANCING_COLOR
+  vC = instanceColor;
+  #else
+  vC = uColor;
+  #endif
+  vFade = smoothstep(0.9, 3.2, -mv.z);
+  vec3 nv = normalize(mat3(viewMatrix) * (mat3(m) * normal));
+  vEdge = abs(dot(nv, normalize(-mv.xyz)));
+  gl_Position = projectionMatrix * mv;
+}`;
+const beamFragment = /* glsl */ `
+uniform float uSharp;
+varying vec3 vC;
+varying float vFade;
+varying float vEdge;
+void main(){
+  float e = uSharp > 0.0 ? pow(vEdge, uSharp) : 1.0;
+  gl_FragColor = vec4(vC * vFade * e, 1.0);
+}`;
+export function beamMaterial(sharp: number) {
+  return new THREE.ShaderMaterial({
+    vertexShader: beamVertex, fragmentShader: beamFragment,
+    uniforms: { uSharp: { value: sharp }, uColor: { value: new THREE.Color() } },
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  });
+}
+
+/**
+ * Laser beams: thin additive cylinders, a bright core and a soft halo, as two
+ * instanced meshes. set() places beam i from a to b at a colour (HDR).
+ */
+export function makeBeams(count: number, core = 0.011, halo = 0.03) {
+  const geo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+  const cores = new THREE.InstancedMesh(geo, beamMaterial(0.6), count);
+  const halos = new THREE.InstancedMesh(geo, beamMaterial(2.5), count);
+  for (const m of [cores, halos]) {
+    m.frustumCulled = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.setColorAt(0, new THREE.Color());
+    m.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+  }
+  const up = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3();
+  const mid = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3();
+  const m4 = new THREE.Matrix4();
+  const c = new THREE.Color();
+  return {
+    group: new THREE.Group().add(halos, cores),
+    set(i: number, a: THREE.Vector3, b: THREE.Vector3, colour: THREE.Color, k: number) {
+      dir.subVectors(b, a);
+      const len = dir.length();
+      mid.addVectors(a, b).multiplyScalar(0.5);
+      q.setFromUnitVectors(up, dir.multiplyScalar(1 / Math.max(len, 1e-6)));
+      cores.setMatrixAt(i, m4.compose(mid, q, s.set(core, len, core)));
+      halos.setMatrixAt(i, m4.compose(mid, q, s.set(halo, len, halo)));
+      cores.setColorAt(i, c.copy(colour).multiplyScalar(k));
+      halos.setColorAt(i, c.copy(colour).multiplyScalar(k * 0.12));
+    },
+    done() {
+      for (const m of [cores, halos]) {
+        m.instanceMatrix.needsUpdate = true;
+        m.instanceColor!.needsUpdate = true;
+      }
+    },
+  };
+}
+
+/* ------------------------------ Switches ------------------------------ */
+
+/**
+ * A laser's switch: on while the signal is over the threshold, held a moment
+ * so it does not chatter, snapping on and fading off fast. `rises` counts the
+ * times it came on, and `since` is how long ago it last did. It keeps wall
+ * time, not the scene's clock, which slows when the music is quiet: a laser
+ * should snap with the sound.
+ */
+export function makeGate(threshold: number, hold = 0.12) {
+  let level = 0, heldUntil = -1, wasOn = false, rises = 0, onAt = 0, last = -1;
+  return {
+    update(v: number): number {
+      const t = performance.now() / 1000;
+      const dt = last < 0 ? 0 : Math.min(0.1, t - last);
+      last = t;
+      if (v > threshold) heldUntil = t + hold;
+      const on = t < heldUntil;
+      if (on && !wasOn) { rises++; onAt = t; }
+      wasOn = on;
+      level = on ? 1 : level * Math.exp(-dt * 14);
+      return level;
+    },
+    get rises() { return rises; },
+    get level() { return level; },
+    since() { return performance.now() / 1000 - onAt; },
+  };
+}

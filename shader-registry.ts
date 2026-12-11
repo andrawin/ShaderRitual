@@ -77,6 +77,7 @@ import { gutFarm } from './shaders/scene-gut-farm';
 import { seawall } from './shaders/scene-seawall';
 import { engineRoom } from './shaders/scene-engine-room';
 import { mandeg } from './shaders/scene-mandeg';
+import { derelict } from './shaders/scene-derelict';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -144,6 +145,7 @@ export const SHADERS: ShaderDef[] = [
   seawall,
   engineRoom,
   mandeg,
+  derelict,
 ];
 
 /** Fresh camera / motion rig defaults. */
