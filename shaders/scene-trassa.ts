@@ -297,7 +297,8 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   // Two lanes, side by side, each a tile wide.
   const lanes: THREE.Mesh[] = [];
   for (const s of [-1, 1]) {
-    const geo = new THREE.PlaneGeometry(ROAD_W / 2, ROAD_LEN);
+    // In 5 m pieces, so no triangle reaches far behind the camera.
+    const geo = new THREE.PlaneGeometry(ROAD_W / 2, ROAD_LEN, 1, Math.round(ROAD_LEN / 5));
     geo.rotateX(-Math.PI / 2);
     const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
     for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) * (ROAD_LEN / TILE));
@@ -312,7 +313,7 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   const gravelTex = tiled(gravelMap, 1, ROAD_LEN / 3);
   const shoulderMat = new THREE.MeshStandardMaterial({ map: gravelTex, roughness: 1, color: 0x8a8278 });
   for (const s of [-1, 1]) {
-    const geo = new THREE.PlaneGeometry(3, ROAD_LEN);
+    const geo = new THREE.PlaneGeometry(3, ROAD_LEN, 1, Math.round(ROAD_LEN / 5));
     geo.rotateX(-Math.PI / 2);
     const m = new THREE.Mesh(geo, shoulderMat);
     m.position.set(s * (ROAD_W / 2 + 1.5), 0.005, BEHIND - ROAD_LEN / 2);
@@ -321,7 +322,7 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   const groundTex = tiled(grassMap, 300, 300);
   // Dried out: the grass texture tinted to dead straw.
   const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, color: 0xd8c08a });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2), groundMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000, 120, 120).rotateX(-Math.PI / 2), groundMat);
   ground.position.y = -0.02;
   scene.add(ground);
 
@@ -551,7 +552,9 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nuniform vec2 uSnap;')
           .replace('#include <project_vertex>', `#include <project_vertex>
-          if (uSnap.x > 0.0) gl_Position.xy = floor(gl_Position.xy / gl_Position.w * uSnap + 0.5) / uSnap * gl_Position.w;`);
+          // Only in front of the camera: a vertex behind it divides by a depth
+          // near zero, lands anywhere, and folds its triangle across the screen.
+          if (uSnap.x > 0.0 && gl_Position.w > 1.0) gl_Position.xy = floor(gl_Position.xy / gl_Position.w * uSnap + 0.5) / uSnap * gl_Position.w;`);
       };
       m.customProgramCacheKey = () => prevKey() + '|snap';
       m.needsUpdate = true;
