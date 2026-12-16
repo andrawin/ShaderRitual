@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { SceneRuntime, ShaderDef } from '../types';
-import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
+import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown, wob } from './scene-kit';
 
 /*
  * "Trassa" — a scene shader: a road trip through the ruins after the Cold War.
@@ -40,6 +40,8 @@ const POLE_GAP = 40;
 const LAMP_GAP = 80;
 const RAIN = 3000;
 const DUST = 900;
+const LANDMARKS = 16; // buildings round the loop, the four models used again and again
+const BEND_MAX = 600; // the road curves out to here, then runs on straight
 
 /* ------------------------------ Time of day ---------------------------- */
 
@@ -262,22 +264,57 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   car.traverse((o: any) => { if (o.isMesh) { o.castShadow = false; } });
   car.position.x = ROAD_W * 0.22; // keeping right, as it drives toward -z
 
-  // Landmarks: each comes round once a loop, at a distance along it, to one side.
-  const marks: { g: THREE.Group; d: number }[] = [];
-  const mark = (name: string, scale: number, d: number, x: number, ry: number) => {
-    const g = place(name, scale);
-    if (!g) return;
-    g.rotation.y = ry;
-    g.position.x = x;
-    marks.push({ g, d });
-  };
+  // Landmarks: the four buildings, used again and again round the loop, on
+  // both sides, at their own distance from the road, angle and size. The
+  // copies share geometry and textures, so they cost draw calls, not memory.
   // (The road model's tunnel hill is a thin shell of grass, which reads as a
   // wing from outside; only its road textures are used.)
   roadSrc?.removeFromParent();
-  mark('Riga', 0.01, 260, -62, 0.4);
-  mark('Props', 1.1, 430, 11, 0);
-  mark('Building', 0.1, 600, 34, -Math.PI / 2);
-  mark('Ruins', 2.6, 760, -38, 0.9);
+  const templates = [
+    { g: place('Riga', 0.01), weight: 1, alongRoad: false },
+    { g: place('Building', 0.1), weight: 1.3, alongRoad: false },
+    { g: place('Ruins', 2.6), weight: 1.3, alongRoad: false },
+    { g: place('Props', 1.1), weight: 0.5, alongRoad: true },
+  ].filter((tp) => tp.g) as { g: THREE.Group; weight: number; alongRoad: boolean }[];
+  const marks: { g: THREE.Group; d: number; x: number; ry: number }[] = [];
+  const used = new Set<number>();
+  const totalW = templates.reduce((sum, tp) => sum + tp.weight, 0);
+  for (let i = 0; i < LANDMARKS && templates.length; i++) {
+    // Each model once first, then a weighted draw.
+    let k = i < templates.length ? i : 0;
+    if (i >= templates.length) {
+      let r = hash(i * 4.7 + 0.3) * totalW;
+      while (k < templates.length - 1 && r > templates[k].weight) { r -= templates[k].weight; k++; }
+    }
+    const tp = templates[k];
+    const g = used.has(k) ? tp.g.clone() : tp.g;
+    if (g !== tp.g) scene.add(g);
+    used.add(k);
+    g.scale.multiplyScalar(0.85 + hash(i * 2.9) * 0.35);
+    g.updateMatrixWorld(true);
+    const size = new THREE.Box3().setFromObject(g).getSize(new THREE.Vector3());
+    const side = hash(i * 6.1 + 1) > 0.5 ? 1 : -1;
+    const reach = tp.alongRoad ? size.x / 2 : Math.hypot(size.x, size.z) / 2;
+    const x = side * (ROAD_W / 2 + (tp.alongRoad ? 5 : 10) + reach + (tp.alongRoad ? 0 : hash(i * 3.3) * 45));
+    const ry = tp.alongRoad ? 0 : hash(i * 8.3) * Math.PI * 2;
+    marks.push({ g, d: (i + 0.5) * (LOOP / LANDMARKS) + (hash(i * 5.3) - 0.5) * 18, x, ry });
+  }
+
+  // Bends and hills, the arcade way: the road, its shoulders and the ground
+  // curve away ahead in their vertex shader, x and y growing with the square
+  // of the distance; everything else is placed on the same curve.
+  const bendUni = { uBend: { value: new THREE.Vector3(0, 0, BEND_MAX) } };
+  const bendVertex = (sh: THREE.WebGLProgramParametersWithUniforms) => {
+    sh.uniforms.uBend = bendUni.uBend;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uBend;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      {
+        vec3 bw = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        float bs = clamp(-bw.z, 0.0, uBend.z);
+        transformed += inverse(mat3(modelMatrix)) * vec3(uBend.x * bs * bs, uBend.y * bs * bs, 0.0);
+      }`);
+  };
 
   // The endless road: the road model's own lane texture, scrolled.
   const roadTex = tiled(roadMap, 1, 1);
@@ -285,6 +322,7 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85, metalness: 0.0, color: 0x9a9a9a });
   roadMat.customProgramCacheKey = () => 'trassa-road';
   roadMat.onBeforeCompile = (sh) => {
+    bendVertex(sh);
     sh.uniforms.uLine = lineUni.uLine;
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uLine;')
@@ -312,6 +350,8 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   // Gravel shoulders, and the wasteland.
   const gravelTex = tiled(gravelMap, 1, ROAD_LEN / 3);
   const shoulderMat = new THREE.MeshStandardMaterial({ map: gravelTex, roughness: 1, color: 0x8a8278 });
+  shoulderMat.onBeforeCompile = bendVertex;
+  shoulderMat.customProgramCacheKey = () => 'trassa-bend';
   for (const s of [-1, 1]) {
     const geo = new THREE.PlaneGeometry(3, ROAD_LEN, 1, Math.round(ROAD_LEN / 5));
     geo.rotateX(-Math.PI / 2);
@@ -322,6 +362,8 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   const groundTex = tiled(grassMap, 300, 300);
   // Dried out: the grass texture tinted to dead straw.
   const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1, color: 0xd8c08a });
+  groundMat.onBeforeCompile = bendVertex;
+  groundMat.customProgramCacheKey = () => 'trassa-bend';
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000, 120, 120).rotateX(-Math.PI / 2), groundMat);
   ground.position.y = -0.02;
   scene.add(ground);
@@ -353,7 +395,7 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
 
   // Sodium lamps down the left, a pool of light under each.
   const glowTex = glowTexture();
-  const lamps: { g: THREE.Group; d: number; head: THREE.Sprite; pool: THREE.Mesh; seed: number }[] = [];
+  const lamps: { g: THREE.Group; d: number; head: THREE.Sprite; pool: THREE.Mesh; seed: number; x: number }[] = [];
   const lampPostMat = new THREE.MeshStandardMaterial({ color: 0x6a6a66, roughness: 0.8 });
   const poolGeo = new THREE.CircleGeometry(4.5, 24).rotateX(-Math.PI / 2);
   for (let i = 0; i < LOOP / LAMP_GAP; i++) {
@@ -370,11 +412,11 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
     g.add(post, arm, head, pool);
     g.position.x = -(ROAD_W / 2 + 2);
     scene.add(g);
-    lamps.push({ g, d: i * LAMP_GAP + 17, head, pool, seed: hash(i * 7.7) });
+    lamps.push({ g, d: i * LAMP_GAP + 17, head, pool, seed: hash(i * 7.7), x: g.position.x });
   }
 
   // Signs: radiation, kilometre posts, the zone, a speed limit.
-  const signs: { g: THREE.Group; d: number }[] = [];
+  const signs: { g: THREE.Group; d: number; x: number }[] = [];
   const signPostMat = new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.7 });
   for (let i = 0; i < 6; i++) {
     const kind = [1, 0, 3, 1, 2, 0][i];
@@ -388,7 +430,7 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
     g.position.x = right ? ROAD_W / 2 + 1.6 : -(ROAD_W / 2 + 1.6);
     g.rotation.z = (hash(i * 9.1) - 0.5) * 0.14;
     scene.add(g);
-    signs.push({ g, d: 60 + i * 150 });
+    signs.push({ g, d: 60 + i * 150, x: g.position.x });
   }
 
   // The horizon: cooling towers steaming, a radio mast, searchlights. Far
@@ -574,6 +616,18 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
   let flash = 0, strikeAt = -10, strikeX = 0, strikeZ = 0, todCycle = 0;
   const headGate = makeGate(0.85, 0.08), thunderGate = makeGate(0.75, 0.05), searchGate = makeGate(0.65, 1.5);
   let thunderRises = 0, highBeam = 0, headRises = 0;
+  // The road's shape ahead: x and y offsets growing with the square of the
+  // distance (out to BEND_MAX, then straight on), and its heading there.
+  let kx = 0, ky = 0;
+  const bs = (z: number) => Math.min(BEND_MAX, Math.max(0, -z));
+  const bendX = (z: number) => kx * bs(z) * bs(z);
+  const bendY = (z: number) => ky * bs(z) * bs(z);
+  const heading = (z: number) => Math.atan(2 * kx * bs(z));
+  /** Put an object on the road's curve at z, x across from its middle. */
+  const onRoad = (g: THREE.Object3D, z: number, x: number, ry: number) => {
+    g.position.set(x + bendX(z), bendY(z), z);
+    g.rotation.y = ry - heading(z);
+  };
   const wrapZ = (d: number) => {
     const s = (((d - D) % LOOP) + LOOP) % LOOP;
     return BEHIND - s;
@@ -618,9 +672,19 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
       }
       if (gravelTex) gravelTex.offset.y = (D / 3) % 1;
       if (groundTex) groundTex.offset.y = (D / 10) % 1;
-      for (const m of marks) m.g.position.z = wrapZ(m.d);
-      for (const p of poles) p.g.position.z = wrapZ(p.d);
-      for (const s of signs) s.g.position.z = wrapZ(s.d);
+      // Bends and hills, drifting as the car drives: how winding is the
+      // Turns element; hills come with it, gentler.
+      const turns = react(u, 'turns');
+      kx = (0.0003 + 0.0024 * Math.min(1.5, turns)) * wob(D / 420 + 3.7);
+      ky = 0.00022 * Math.min(1.5, turns) * wob(D / 260 + 41.3);
+      bendUni.uBend.value.set(kx, ky, BEND_MAX);
+      for (const m of marks) {
+        const z = wrapZ(m.d);
+        onRoad(m.g, z, m.x, m.ry);
+        m.g.visible = z > -750; // the far ones are lost in the haze anyway
+      }
+      for (const p of poles) onRoad(p.g, wrapZ(p.d), ROAD_W / 2 + 4, 0);
+      for (const s of signs) onRoad(s.g, wrapZ(s.d), s.x, 0);
 
       // Sky, sun, ambient.
       const ele = skyNow.sunEl;
@@ -673,7 +737,9 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
       tailLight.intensity = tv * (2 + pulse * 4);
       // The car rides the bumps, and the bass.
       car.position.y = Math.sin(t * 13) * 0.008 + Math.sin(t * 7.1) * 0.006 + react(u, 'speed') * 0.004 * Math.sin(t * 31) + pulse * 0.025 * Math.min(1, hv);
-      car.rotation.z = Math.sin(t * 1.3) * 0.004;
+      car.rotation.z = Math.sin(t * 1.3) * 0.004 - kx * 25;
+      car.rotation.y = Math.PI - heading(-10) * 0.5;
+      heads.forEach((s, i) => s.target.position.set(car.position.x + (i ? 1.1 : -1.1) + bendX(front - 30), bendY(front - 30), front - 30));
 
       // The road lines glow with the kick.
       linColour(u.roadlines_color.value, cR);
@@ -686,7 +752,7 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
       linColour(u.lamps_color.value, cY);
       const lv = shown(u, 'lamps') ? react(u, 'lamps') : 0;
       for (const L of lamps) {
-        L.g.position.z = wrapZ(L.d);
+        onRoad(L.g, wrapZ(L.d), L.x, 0);
         const dead = L.seed < 0.2;
         const k = Math.floor(now * (4 + L.seed * 9));
         const on = dead ? (hash(k * 1.3 + L.seed * 50) > 0.85 ? 0.7 : 0) : hash(k * 2.1 + L.seed * 31) > 0.12 - lv * 0.1 ? 1 : 0.15;
@@ -810,21 +876,22 @@ function setupTrassa(root: THREE.Object3D): SceneRuntime {
       } else if (view === 2) {
         // Hood: over the bonnet, down the road.
         camera.position.set(cx + 0.3, 1.5, front + 0.45);
-        look.set(cx + 0.3 + Math.sin(t * 0.3) * 0.5, 0.9, front - 40);
+        look.set(cx + 0.3 + Math.sin(t * 0.3) * 0.5 + bendX(front - 40), 0.9 + bendY(front - 40), front - 40);
         camera.position.y += Math.sin(t * 13) * 0.006;
       } else if (view === 3) {
         // Aerial: a drone up and behind.
         camera.position.set(cx + Math.sin(t * 0.07 + orbit) * 14, 28 * dist + hgt * 10, 26 * dist + Math.cos(t * 0.07) * 6);
-        look.set(cx, 0, -25);
+        look.set(cx + bendX(-25), bendY(-25), -25);
       } else if (view === 4) {
         // Roadside: standing at the side of the road as the car comes and goes.
         const ph = ((D * 0.6) % 220) / 220;
-        camera.position.set(cx + 6.5, 1.5 + hgt, -110 + ph * 220);
+        const rz = -110 + ph * 220;
+        camera.position.set(cx + 6.5 + bendX(rz), 1.5 + hgt + bendY(rz), rz);
         look.set(cx, 0.8, 0);
       } else {
         // Chase: behind and above, swaying.
         camera.position.set(cx + sway, 2.4 + hgt * 2, back + 6.5 * dist);
-        look.set(cx + sway * 0.3, 1.0, -12);
+        look.set(cx + sway * 0.3 + bendX(-30) * 0.4, 1.0 + bendY(-30) * 0.4, -12);
       }
       camera.lookAt(look);
       camera.rotation.z += Math.sin(t * 0.5) * 0.004;
@@ -967,6 +1034,7 @@ export const trassa: ShaderDef = {
   elements: [
     { id: 'view', name: 'View', description: 'Chase the car, track it from the side, ride over the bonnet, watch from a drone, or stand at the roadside as it comes past.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / VIEWS.length, canHide: false, defaultVisible: true, options: VIEWS },
     { id: 'time', name: 'Time of Day', description: 'Washed-out day, dusk with a synthwave sun, or night; or round the clock every two minutes.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 3 / TIMES.length, canHide: false, defaultVisible: true, options: TIMES },
+    { id: 'turns', name: 'Turns', description: 'How winding the road is: bends drifting left and right as you drive, and gentle hills with them. At 0 the road runs dead straight.', defaultBand: 'none', defaultAmount: 0.2, defaultLevel: 0.6, canHide: false, defaultVisible: true },
     { id: 'speed', name: 'Speed', description: 'How fast the car goes. The music pushes it, and it slows with the quiet.', defaultBand: 'low', defaultAmount: 0.25, defaultLevel: 0.45, canHide: false, defaultVisible: true },
     { id: 'headlights', name: 'Headlights', description: 'Colour and brightness of the headlights; on the hard kicks they flash to full beam.', defaultBand: 'sig1', defaultAmount: 0.5, defaultLevel: 0.55, canHide: true, defaultVisible: true, defaultColor: '#fff0d0' },
     { id: 'taillights', name: 'Tail Lights', description: 'The tail lights, braking on the beat.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff1a3c' },
