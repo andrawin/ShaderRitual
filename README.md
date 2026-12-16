@@ -337,6 +337,15 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/): a photoscan,
   simplified to a quarter of its 2 million triangles, its textures brought to
   4096 in WebP and compressed by `tools/prep-power-grid.mjs`.
+- **Trassa** uses six models from Sketchfab, all licensed
+  [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
+  "[Old Car - VAZ 2107](https://sketchfab.com/3d-models/old-car-vaz-2107-91270dab9d1a47c7ba7ffaaf8c8b0beb)" by [Arkady Gribachev](https://sketchfab.com/prephonat);
+  "[American Road through Tunnel](https://sketchfab.com/3d-models/american-road-through-tunnel-2cf0e0e042ba48a1b9b70ce90c6cc6ec)" by [jimbogies](https://sketchfab.com/jimbogies) (its road, gravel and grass textures);
+  "[Unfinished/ abandoned building in Riga](https://sketchfab.com/3d-models/unfinished-abandoned-building-in-riga-5a904bd2350f4e688ba60d699812ff0a)" by [Viesturs Dille](https://sketchfab.com/vdille);
+  "[Abandoned building](https://sketchfab.com/3d-models/abandoned-building-9a12591f5ac44fa3a346a8e4d4511028)" by [Metazeon](https://sketchfab.com/Metazeon);
+  "[Road](https://sketchfab.com/3d-models/road-675cdc0e79544cbe9e46f9f22d768955)" by [aesre938](https://sketchfab.com/azizelabed84);
+  "[Post-apocalyptic buildings](https://sketchfab.com/Helindu)" by [Helindu](https://sketchfab.com/Helindu) (two of its six buildings).
+  Simplified, textures compressed and merged into one file by `tools/prep-trassa.mjs`.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);

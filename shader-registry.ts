@@ -79,6 +79,7 @@ import { engineRoom } from './shaders/scene-engine-room';
 import { mandeg } from './shaders/scene-mandeg';
 import { derelict } from './shaders/scene-derelict';
 import { substation } from './shaders/scene-substation';
+import { trassa } from './shaders/scene-trassa';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -148,6 +149,7 @@ export const SHADERS: ShaderDef[] = [
   mandeg,
   derelict,
   substation,
+  trassa,
 ];
 
 /** Fresh camera / motion rig defaults. */

@@ -26,3 +26,11 @@ public/scenes/gut-farm.glb
 # links in README > Credits. Their prepared copies are in public/scenes/.
 tools/source/factory-20mm.glb
 tools/source/power-grid.glb
+# Sources for tools/prep-trassa.mjs (about 700 MB); links in README > Credits.
+tools/source/old-car-vaz-2107.glb
+tools/source/american-road-tunnel.glb
+tools/source/riga-building.glb
+tools/source/abandoned-building.glb
+tools/source/road-hd.glb
+tools/source/road-props.glb
+tools/source/post-apocalyptic-buildings.glb

@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { SceneRuntime, ShaderDef } from '../types';
-import { hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
+import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 
 /*
  * "Substation" — a scene shader: a photoscan of a power grid facility at
@@ -44,42 +44,6 @@ const STRIKE_SEG = 26;
 const STRIKE_BRANCH = 3;
 const SPARKS = 700;
 const LIGHTS = 4;
-
-/* ------------------------------ Bolts --------------------------------- */
-
-/** Smooth 1D noise in -1..1. */
-function wob(x: number) {
-  const i = Math.floor(x);
-  const f = x - i;
-  const u = f * f * (3 - 2 * f);
-  return (hash(i) * 2 - 1) * (1 - u) + (hash(i + 1) * 2 - 1) * u;
-}
-
-/**
- * A jagged bolt from a to b: points along the line, pushed sideways by noise
- * that is zero at both ends and widest in the middle, re-rolled `crackle`
- * times a second. Writes SEG+1 points into out.
- */
-function bolt(a: THREE.Vector3, b: THREE.Vector3, seed: number, t: number, crackle: number, jag: number, out: THREE.Vector3[], sag = 0) {
-  const n = out.length - 1;
-  const d = new THREE.Vector3().subVectors(b, a);
-  const len = d.length();
-  const side = new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0));
-  if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
-  side.normalize();
-  const up = new THREE.Vector3().crossVectors(side, d).normalize();
-  const k = Math.floor(t * crackle);
-  for (let i = 0; i <= n; i++) {
-    const s = i / n;
-    const env = Math.sin(Math.PI * s);
-    // Two octaves of jag, re-rolled each crackle step.
-    const j1 = wob(s * 5 + seed * 13 + k * 3.7) + wob(s * 13 + seed * 7 + k * 5.1) * 0.45;
-    const j2 = wob(s * 5 + seed * 29 + k * 2.3 + 40) + wob(s * 13 + seed * 3 + k * 4.3 + 40) * 0.45;
-    out[i].copy(a).addScaledVector(d, s)
-      .addScaledVector(side, j1 * env * len * jag)
-      .addScaledVector(up, j2 * env * len * jag - sag * env * len);
-  }
-}
 
 /* ------------------------------ Sparks -------------------------------- */
 
