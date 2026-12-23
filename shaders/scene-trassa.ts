@@ -369,7 +369,7 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     tGravel: { value: tex('Tex_Gravel', 'map') }, tGravelN: { value: tex('Tex_Gravel', 'normalMap') },
     tDirt: { value: tex('Tex_Dirt', 'map') }, tDirtN: { value: tex('Tex_Dirt', 'normalMap') }, tGrass: { value: tex('Tex_Grass', 'map') },
     tNoise: { value: noise }, tMirror: { value: mirrorRT.texture }, uMirrorM: { value: new THREE.Matrix4() }, uMirrorOn: { value: 0 },
-    uLine: { value: new THREE.Color(0, 0, 0) }, uWet: { value: 0 }, uDrops: { value: 0 }, uClock: { value: 0 }, uCar: { value: new THREE.Vector3() },
+    uLine: { value: new THREE.Color(0, 0, 0) }, uWet: { value: 0 }, uDrops: { value: 0 }, uClock: { value: 0 }, uCar: { value: new THREE.Vector3() }, uWheels: { value: new THREE.Vector3() },
     uLampCol: { value: new THREE.Color() }, uLamps: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) },
   };
   const landMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0, roughness: 1 });
@@ -659,6 +659,8 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     patch(m);
   });
   scene.add(car);
+  const axles = wheels.map((w) => w.steer.position.z);
+  gUni.uWheels.value.set(Math.abs(wheels[0].steer.position.x), Math.min(...axles), Math.max(...axles));
   const carBox = new THREE.Box3().setFromObject(car);
   const carLen = carBox.getSize(new THREE.Vector3()).z;
   car.position.x = ROAD_W * 0.23; // keeping right, as it drives toward -z
@@ -1113,9 +1115,11 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       const cx = car.position.x;
       const sway = Math.sin(t * 0.4) * 0.4;
       if (view === 1) {
-        // Side: tracking alongside, low.
-        camera.position.set(cx - 5.2 * dist + sway * 0.3, 1.0 + hgt, -0.6 + Math.sin(t * 0.2) * 1.5 + orbit);
-        look.set(cx, 0.85, -0.6);
+        // Side: tracking alongside, low. The orbit only ever grows, so it swings
+        // the camera between the nose and the tail rather than carrying it off.
+        const off = Math.max(3, 5.2 * dist), swing = Math.sin(orbit);
+        camera.position.set(cx - off * (1 - 0.18 * swing * swing) + sway * 0.3, 1.0 + hgt, -0.6 + swing * off * 0.62 + Math.sin(t * 0.2) * 0.5);
+        look.set(cx, 0.85, -0.6 + swing * 0.5);
       } else if (view === 2) {
         // Hood: over the bonnet, down the road.
         camera.position.set(cx + 0.3, 1.38, front + 0.95);
@@ -1123,7 +1127,7 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         camera.position.y += Math.sin(t * 13) * 0.006;
       } else if (view === 3) {
         // Aerial: a drone up and behind.
-        camera.position.set(cx + Math.sin(t * 0.07 + orbit) * 14, 24 * dist + hgt * 10, 26 * dist + Math.cos(t * 0.07) * 6);
+        camera.position.set(cx + Math.sin(t * 0.07 + orbit) * 14, Math.max(8, 24 * dist + hgt * 10), 26 * dist + Math.cos(t * 0.07) * 6);
         look.set(cx + bendX(-32), bendY(-32), -32);
       } else if (view === 4) {
         // Roadside: standing at the side of the road as the car comes and goes.
@@ -1133,9 +1137,11 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         look.set(cx, 0.8, 0);
       } else {
         // Chase: behind and above, swaying.
-        camera.position.set(cx + sway, 1.95 + hgt * 2, back + 6.7 * dist);
+        camera.position.set(cx + sway, 1.95 + hgt * 2, back + Math.max(2.4, 6.7 * dist));
         look.set(cx + sway * 0.3 + bendX(-30) * 0.4, 1.15 + bendY(-30) * 0.4, -12);
       }
+      // However low the height is set, not under the ground.
+      if (view !== 2) camera.position.y = Math.max(camera.position.y, ground(camera.position.x, camera.position.z) + 0.4);
       camera.lookAt(look);
       camera.rotation.z += Math.sin(t * 0.5) * 0.004;
       camera.updateProjectionMatrix();

@@ -213,10 +213,11 @@ uniform float uWet;
 uniform float uDrops;
 uniform float uClock;
 uniform vec3 uCar;
+uniform vec3 uWheels;    // half the track; the front and back axles
 uniform vec3 uLampCol;
 uniform vec4 uLamps[12];
 uniform float uD;
-vec3 gN; float gRough; float gPuddle; float gPaint; float gRoad; float gDamp;
+vec3 gN; float gRough; float gPuddle; float gPaint; float gRoad; float gDamp; float gContact;
 float nz(vec2 p){ return texture2D(tNoise, p).r; }
 vec2 hash2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
 // Rings spreading where the drops land.
@@ -295,6 +296,11 @@ export const landShade = /* glsl */ `
   float ao = mix(0.12, 1.0, smoothstep(-0.25, 0.75, d));
   reflectedLight.indirectDiffuse *= ao; reflectedLight.indirectSpecular *= mix(ao, 1.0, 0.3);
   reflectedLight.directDiffuse *= mix(ao, 1.0, 0.25);
+  // And where the tyres press on it, which no light or reflection gets into.
+  vec2 w = vec2(abs(vWorld.x - uCar.x) - uWheels.x, vWorld.z);
+  w.y = min(abs(w.y - uWheels.y), abs(w.y - uWheels.z));
+  float t = length(max(vec2(abs(w.x), w.y) - vec2(0.05, 0.07), 0.0));
+  gContact = (1.0 - 0.8 * exp(-t * t / 0.012) - 0.18 * exp(-t * t / 0.12)) * mix(ao, 1.0, 0.45);
   // The sun in a ripple is a pixel wide and blinding; the lens would make squares of it.
   reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(5.0));
 }`;
@@ -319,7 +325,8 @@ if (uMirrorOn > 0.01) {
     outgoingLight -= reflectedLight.indirectSpecular * k;
     outgoingLight += min(m, vec3(12.0)) * fr * k;
   }
-}`;
+}
+outgoingLight = (outgoingLight - totalEmissiveRadiance) * gContact + totalEmissiveRadiance;`;
 
 /* --------------------------- Grass and spruces ------------------------- */
 
