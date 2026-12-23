@@ -571,8 +571,8 @@ export interface SceneRuntime {
 export interface SceneSpec {
   /** The GLB, as a URL relative to the app (files under public/ are served from the root). */
   url: string;
-  /** Build the scene around the loaded model and return its runtime. */
-  setup(root: Object3D, renderer: WebGLRenderer): SceneRuntime;
+  /** Build the scene around the loaded model and return its runtime; a promise, if it has more to load. */
+  setup(root: Object3D, renderer: WebGLRenderer): SceneRuntime | Promise<SceneRuntime>;
 }
 
 /** A named set of colours for a shader's colour elements, keyed by element id. */
