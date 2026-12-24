@@ -188,8 +188,8 @@ export class ShaderLayer {
       return;
     }
     loadSceneGLB(spec.url)
-      .then((root) => {
-        const rt = spec.setup(root, this.renderer);
+      .then(async (root) => {
+        const rt = await spec.setup(root, this.renderer);
         rt.resize?.(this.size.x, this.size.y);
         this.sceneCache.set(spec.url, rt);
         if (token === this.sceneToken) this.sceneRuntime = rt;

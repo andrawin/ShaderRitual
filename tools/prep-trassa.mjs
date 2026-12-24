@@ -1,78 +1,67 @@
 /**
- * Prepare the Trassa scene: a car, a road and two abandoned buildings in one GLB.
+ * Pack Trassa's models for the web.
  *
  *     npm i --no-save @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer@0.22 sharp
- *     node tools/prep-trassa.mjs
+ *     node tools/prep-trassa.mjs <work dir>
  *
- * Reads the Sketchfab downloads in tools/source/ (links in README > Credits):
+ * The last step of four (see README > Credits for the sources):
  *
- *   old-car-vaz-2107.glb        the car: 20k triangles as it is; its 15
- *                               textures (62 MB) down to 1024
- *   american-road-tunnel.glb    the road and tunnel: 9k triangles; its 25
- *                               textures (112 MB) down to 1024
- *   riga-building.glb           a photoscan, 1.5M triangles, simplified to a
- *                               tenth; 9 textures down to 2048
- *   abandoned-building.glb      a photoscan, 1M triangles, to a sixth; its
- *                               one huge texture down to 4096
- *   road-props.glb              a row of containers under a roof, as it is
- *   post-apocalyptic-buildings.glb  six ruined buildings, 1M triangles:
- *                               two outsides kept (224k); maps to 1024
- *
- * and writes public/scenes/trassa.glb, each model under a named root (Car,
- * Road, Riga, Building, Props, Ruins), textures in WebP,
- * geometry Meshopt-compressed.
+ *   1. python tools/fetch-polyhaven.py <polyhaven dir>
+ *   2. python tools/trassa-textures.py <polyhaven dir> <work dir>    the road, and public/skies
+ *   3. python tools/build-trassa.py <polyhaven dir> <work dir>       the models, in Blender
+ *   4. this: <work dir>/trassa-raw.glb to public/scenes/trassa-hd.glb,
+ *      textures sized to how close the camera comes, in WebP; Meshopt geometry
  */
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { dedup, meshopt, mergeDocuments, prune, simplify, textureCompress, unpartition, weld } from '@gltf-transform/functions';
+import { dedup, meshopt, prune, resample, simplifyPrimitive, weldPrimitive } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
+const work = process.argv[2];
+await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
-await MeshoptSimplifier.ready;
+const doc = await io.read(`${work}/trassa-raw.glb`);
+const root = doc.getRoot();
 
-const PARTS = [
-  { name: 'Car', file: 'old-car-vaz-2107.glb', ratio: 1, tex: 1024 },
-  { name: 'Road', file: 'american-road-tunnel.glb', ratio: 1, tex: 1024 },
-  { name: 'Riga', file: 'riga-building.glb', ratio: 0.1, tex: 2048 },
-  { name: 'Building', file: 'abandoned-building.glb', ratio: 0.17, tex: 4096 },
-  { name: 'Props', file: 'road-props.glb', ratio: 1, tex: 1024 },
-  // Two of its six buildings, outsides only: the rest (and every inside) would
-  // add 900k triangles nobody sees from the road.
-  { name: 'Ruins', file: 'post-apocalyptic-buildings.glb', ratio: 1, tex: 1024, keep: /^Building #(3|4) outer$/ },
+// Longest side by material; what is not listed goes to 512.
+const SIZE = [
+  [/^Tex_Road$/, 4096], [/^Tex_/, 1024], [/^Car(Paint|Trim|Under)$|Lens$/, 1024],
+  [/^(Panel|Plaster|Concrete|Brick|Mosaic|WindowLit|TowerConcrete|WreckRust|Bark|Fir)$/, 1024],
+  [/barrier/i, 1024],
 ];
-
-let out = null;
-for (const part of PARTS) {
-  const doc = await io.read(`tools/source/${part.file}`);
-  if (part.keep) {
-    const rootNode = doc.getRoot().listNodes().find((n) => n.getName() === 'RootNode');
-    for (const c of rootNode.listChildren()) if (!part.keep.test(c.getName())) c.dispose();
-    await doc.transform(prune());
-  }
-  const steps = [];
-  if (part.ratio < 1) steps.push(weld(), simplify({ simplifier: MeshoptSimplifier, ratio: part.ratio, error: part.error ?? 0.004 }));
-  steps.push(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [part.tex, part.tex], quality: 80 }));
-  await doc.transform(...steps);
-  let t = 0;
-  for (const m of doc.getRoot().listMeshes()) for (const p of m.listPrimitives()) t += (p.getIndices()?.getCount() ?? 0) / 3;
-  console.log(`${part.name}: ${Math.round(t)} triangles`);
-  // Everything in the file under one named root.
-  const scene = doc.getRoot().listScenes()[0];
-  const root = doc.createNode(part.name);
-  for (const n of scene.listChildren()) { scene.removeChild(n); root.addChild(n); }
-  scene.addChild(root);
-  if (!out) { out = doc; continue; }
-  mergeDocuments(out, doc);
-  const main = out.getRoot().listScenes()[0];
-  for (const s of out.getRoot().listScenes().slice(1)) {
-    for (const n of s.listChildren()) { s.removeChild(n); main.addChild(n); }
-    s.dispose();
-  }
-  console.log(`${part.name}: merged`);
+const sizeOf = new Map();
+const normals = new Set(), data = new Set(), keep = new Set();
+for (const m of root.listMaterials()) {
+  const s = SIZE.find(([re]) => re.test(m.getName()))?.[1] ?? 512;
+  const add = (t, set) => { if (!t) return; sizeOf.set(t, Math.max(sizeOf.get(t) ?? 0, s)); set?.add(t); };
+  add(m.getBaseColorTexture()); add(m.getEmissiveTexture());
+  add(m.getNormalTexture(), normals); add(m.getMetallicRoughnessTexture(), data);
+  const ao = m.getOcclusionTexture();
+  if (ao && ao !== m.getMetallicRoughnessTexture()) { sizeOf.set(ao, 2048); keep.add(ao); }
 }
-await out.transform(unpartition(), dedup(), prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
-await io.write('public/scenes/trassa.glb', out);
+await doc.transform(dedup(), prune());
+let bytes = 0;
+await Promise.all(root.listTextures().map(async (t) => {
+  let max = sizeOf.get(t) ?? 512;
+  if (max === 4096 && data.has(t)) max = 2048;
+  let img = sharp(t.getImage(), { limitInputPixels: false });
+  img = img.resize(max, max, { fit: 'inside', withoutEnlargement: true, kernel: 'lanczos3' });
+  const q = normals.has(t) ? 84 : data.has(t) || keep.has(t) ? 78 : 82;
+  t.setImage(new Uint8Array(await img.webp({ quality: q, effort: 5, smartSubsample: true }).toBuffer())).setMimeType('image/webp');
+  bytes += t.getImage().byteLength;
+}));
+doc.createExtension(ALL_EXTENSIONS.find((e) => e.EXTENSION_NAME === 'EXT_texture_webp')).setRequired(true);
+// The posts stand in every frame, sixteen at a time, and nobody comes near their insulators.
+for (const m of root.listMeshes()) for (const p of m.listPrimitives()) {
+  if (!/electricity_poles/.test(p.getMaterial()?.getName() ?? '')) continue;
+  weldPrimitive(p);
+  simplifyPrimitive(p, { simplifier: MeshoptSimplifier, ratio: 0.4, error: 0.01 });
+}
+// Finer than the default grid: the towers are 110 m tall and their windows centimetres deep.
+await doc.transform(resample(), prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 14 }));
+await io.write('public/scenes/trassa-hd.glb', doc);
 let tris = 0;
-for (const m of out.getRoot().listMeshes()) for (const p of m.listPrimitives()) tris += (p.getIndices()?.getCount() ?? 0) / 3;
-console.log(`${Math.round(tris)} triangles; wrote public/scenes/trassa.glb`);
+for (const m of root.listMeshes()) for (const p of m.listPrimitives()) tris += (p.getIndices()?.getCount() ?? 0) / 3;
+console.log(`${Math.round(tris)} triangles, ${root.listTextures().length} textures (${(bytes / 1e6).toFixed(1)} MB); wrote public/scenes/trassa-hd.glb`);
+for (const [n, s] of root.listTextures().map((t) => [t.listParents().map((p) => p.getName?.()).filter(Boolean)[0], t.getImage().byteLength]).sort((a, b) => b[1] - a[1]).slice(0, 8)) console.log('  ', n, (s / 1e6).toFixed(2), 'MB');
