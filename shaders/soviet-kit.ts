@@ -117,16 +117,24 @@ export function loadSky(url: string, renderer: THREE.WebGLRenderer, scene: THREE
   });
 }
 
-/** Take a part out of the file: scaled, its footprint centred, its base on the ground. */
-export function takePart(root: THREE.Object3D, name: string, scale = 1): THREE.Group | null {
+/**
+ * Take a part out of the file: scaled, its footprint centred, its base on the
+ * ground; or, with centre false, as built (the Blender pieces have their
+ * origins where the app expects them).
+ */
+export function takePart(root: THREE.Object3D, name: string, scale = 1, centre = true): THREE.Group | null {
   const o = byName(root, name);
   if (!o) return null;
   o.removeFromParent();
-  o.position.set(0, 0, 0);
-  o.updateMatrixWorld(true);
-  const b = new THREE.Box3().setFromObject(o);
-  const c = b.getCenter(new THREE.Vector3());
-  o.position.set(-c.x, -b.min.y, -c.z);
+  if (centre) {
+    o.position.set(0, 0, 0);
+    o.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(o);
+    const c = b.getCenter(new THREE.Vector3());
+    o.position.set(-c.x, -b.min.y, -c.z);
+  }
+  // Uncentred, the node keeps its transform: packing stores each mesh's
+  // offset and scale there (quantization), so it is part of the shape.
   const g = new THREE.Group();
   g.add(o);
   g.scale.setScalar(scale);
@@ -301,6 +309,111 @@ export function panelBlock(opts: {
   }
   (g as any).size = { W, H, depth };
   return g;
+}
+
+/* ---------------------- The Blender-built pieces ---------------------- */
+
+const hdWindowVertex = /* glsl */ `
+attribute vec2 uv1;      // the window's place: column, floor (fractions; stairwells + 2)
+varying vec2 vUv;
+varying vec2 vCell;
+varying float vSeed;
+varying vec3 vW;
+varying vec3 vN;
+void main(){
+  vUv = uv;
+  vCell = vec2(uv1.x, 1.0 - uv1.y); // glTF flips v
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vW = w.xyz;
+  vN = normalize(mat3(modelMatrix) * normal);
+  // One seed per window and per copy of the building.
+  vec3 o = modelMatrix[3].xyz;
+  vSeed = fract(sin(dot(vec3(uv1 * vec2(53.17, 97.31), dot(o, vec3(0.0137, 0.0071, 0.0193))), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const hdWindowFragment = /* glsl */ `
+uniform float uTime;
+uniform float uLit;
+uniform float uVU;
+uniform vec4 uBands;
+uniform vec3 uWarm;
+uniform vec3 uTV;
+uniform vec3 uFog;
+uniform float uFogD;
+uniform sampler2D uAudio;
+uniform float uAudioOn;
+uniform sampler2D uRooms;  // eight rooms, 4 x 2: lamps, curtains, plants, a telly
+varying vec2 vUv;
+varying vec2 vCell;
+varying float vSeed;
+varying vec3 vW;
+varying vec3 vN;
+float h(float n){ return fract(sin(n * 91.7) * 43758.5453); }
+void main(){
+  bool stair = vCell.y > 1.5;
+  vec2 cell = vec2(vCell.x, stair ? vCell.y - 2.0 : vCell.y);
+  vec3 V = normalize(cameraPosition - vW);
+  float fres = pow(1.0 - abs(dot(V, vN)), 4.0);
+  // Unlit: dark glass, the sky's glow sliding over it.
+  vec3 glass = vec3(0.008, 0.009, 0.012) + (uFog * 1.6 + vec3(0.02, 0.025, 0.035)) * (0.25 + 0.75 * fres) * (0.6 + 0.4 * sin(vW.y * 0.7 + vW.x * 0.3));
+  vec3 c = glass;
+  if (stair) {
+    // The stairwells: cold tubes, most of them working, one or two dying.
+    float on = step(0.3, h(vSeed * 3.7));
+    float dying = step(0.85, h(vSeed * 8.1)) * step(0.6, fract(sin(floor(uTime * 9.0) * 12.9 + vSeed * 77.0) * 4375.5));
+    c = max(c, vec3(0.62, 0.78, 0.7) * on * (1.0 - dying) * (0.8 + 0.2 * vUv.y));
+  } else {
+    float lit = step(vSeed, uLit);
+    float tv = step(0.8, h(vSeed * 13.1)) * lit;
+    float flick = 0.55 + 0.45 * sin(uTime * (9.0 + h(vSeed) * 17.0) + vSeed * 40.0) * sin(uTime * 3.1 + vSeed * 9.0);
+    float room = floor(h(vSeed * 5.3) * 8.0);
+    vec2 ruv = vec2((mod(room, 4.0) + 0.05 + vUv.x * 0.9) / 4.0, (floor(room / 4.0) + 0.05 + vUv.y * 0.9) / 2.0);
+    vec3 r = texture2D(uRooms, ruv).rgb;
+    vec3 tint = uWarm / max(max(uWarm.r, uWarm.g), max(uWarm.b, 0.01));
+    vec3 warm = r * mix(vec3(1.0), tint, 0.65) * 3.2 * (0.75 + 0.5 * h(vSeed * 7.7)) * (1.0 + uBands.w * 0.4);
+    vec3 lc = mix(warm, uTV * (0.4 + flick) * (0.5 + r.g), tv);
+    // The meter: each column a slice of the spectrum, lit from the ground up.
+    float level = uAudioOn > 0.5 ? pow(texture2D(uAudio, vec2(0.03 + 0.8 * cell.x, 0.25)).r, 1.3)
+      : (mod(floor(cell.x * 12.0), 3.0) < 0.5 ? uBands.x : (mod(floor(cell.x * 12.0), 3.0) < 1.5 ? uBands.y : uBands.z));
+    float meter = step(cell.y, level * 1.05) * uVU;
+    c = max(c, lc * lit);
+    c = mix(c, uWarm * 2.4 + uBands.w * 0.6, meter);
+    c += vec3(0.03) * fres;
+  }
+  float f = 1.0 - exp(-length(vW - cameraPosition) * uFogD);
+  gl_FragColor = vec4(mix(c, uFog, f), 1.0);
+}`;
+
+/**
+ * Dress the Blender-built pieces in the scene file, once: shadows, the
+ * windows (one material, lit room by room and as the meter), snow on every
+ * concrete surface that faces up (or just the weathering, in the rain).
+ * Returns the materials by their names in the file, for the scene to drive.
+ */
+export function dressHD(root: THREE.Object3D, wu: Record<string, { value: any }>, opts: { snow: boolean }) {
+  let windows: THREE.ShaderMaterial | null = null;
+  const done = new Set<THREE.Material>();
+  const byMat = new Map<string, THREE.MeshStandardMaterial[]>();
+  root.traverse((o: any) => {
+    if (!o.isMesh) return;
+    o.castShadow = o.receiveShadow = true;
+    const m = o.material as THREE.MeshStandardMaterial;
+    const name = (m.name || '').split('.')[0];
+    if (name === 'Window') {
+      windows ??= new THREE.ShaderMaterial({ uniforms: { ...wu, uRooms: { value: m.map } }, vertexShader: hdWindowVertex, fragmentShader: hdWindowFragment });
+      o.material = windows;
+      o.castShadow = false;
+      return;
+    }
+    if (!done.has(m)) {
+      done.add(m);
+      if (!byMat.has(name)) byMat.set(name, []);
+      byMat.get(name)!.push(m);
+      if (/^(Panel|Plaster|Concrete|Brick|Tar|Granite|PaintedConcrete|Floor)$/.test(name)) weathered(m, { snow: opts.snow });
+      if (m.aoMap) m.aoMapIntensity = 1;
+    }
+  });
+  return byMat;
 }
 
 /** Feed the live spectrum to windows: the layer's iAudio, unless it is the 1x1 stand-in. */
@@ -511,22 +624,31 @@ export function animateGoth(m: Goth, t: number, beat: number, pulse: number, dan
  * A Soviet street lamp: a tapered concrete post, a curved steel arm and a
  * sodium head; with a real light (and its shadow, if asked) and a glow.
  */
-export function makeLamp(concrete: THREE.Material, glow: THREE.Texture, shadow = false) {
+export function makeLamp(concrete: THREE.Material, glow: THREE.Texture, shadow = false, model?: THREE.Object3D | null) {
   const g = new THREE.Group();
-  const post = new THREE.Mesh(boxUV(new THREE.CylinderGeometry(0.1, 0.18, 8.5, 8), 1), concrete);
-  post.position.y = 4.25;
-  post.castShadow = true;
   const steel = new THREE.MeshStandardMaterial({ color: 0x2a2c2e, roughness: 0.6, metalness: 0.7 });
-  const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 8.4, 0), new THREE.Vector3(0, 9.2, 0.6), new THREE.Vector3(0, 9.0, 2.2));
-  const arm = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.05, 6), steel);
-  const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.5, 4, 8).rotateX(Math.PI / 2), steel);
-  head.position.set(0, 8.95, 2.35);
+  if (model) {
+    // The Blender lamp (Trassa's): its arm along +x, turned to reach over +z.
+    const m = model.clone();
+    m.rotation.y = -Math.PI / 2;
+    g.add(m);
+  } else {
+    const post = new THREE.Mesh(boxUV(new THREE.CylinderGeometry(0.1, 0.18, 8.5, 8), 1), concrete);
+    post.position.y = 4.25;
+    post.castShadow = true;
+    const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 8.4, 0), new THREE.Vector3(0, 9.2, 0.6), new THREE.Vector3(0, 9.0, 2.2));
+    const arm = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.05, 6), steel);
+    const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.5, 4, 8).rotateX(Math.PI / 2), steel);
+    head.position.set(0, 8.95, 2.35);
+    g.add(post, arm, head);
+  }
   const bulb = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-  bulb.position.set(0, 8.75, 2.4);
-  bulb.scale.setScalar(1.6);
+  const tip = model ? new THREE.Vector3(0, 8.76, 2.17) : new THREE.Vector3(0, 8.75, 2.4);
+  bulb.position.copy(tip);
+  bulb.scale.setScalar(model ? 1.1 : 1.6);
   const light = new THREE.SpotLight(0xffffff, 0, 30, 0.95, 0.6, 1.5);
-  light.position.set(0, 8.7, 2.4);
-  light.target.position.set(0, 0, 3.2);
+  light.position.copy(tip).setY(tip.y - 0.05);
+  light.target.position.set(0, 0, tip.z + 0.8);
   if (shadow) {
     light.castShadow = true;
     light.shadow.mapSize.set(1024, 1024);
@@ -537,8 +659,8 @@ export function makeLamp(concrete: THREE.Material, glow: THREE.Texture, shadow =
   const coneGeo = new THREE.ConeGeometry(4.2, 8.6, 24, 1, true);
   coneGeo.translate(0, -4.3, 0);
   const cone = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-  cone.position.set(0, 8.7, 2.4);
-  g.add(post, arm, head, bulb, light, light.target, cone);
+  cone.position.copy(light.position);
+  g.add(bulb, light, light.target, cone);
   return { g, bulb, light, cone };
 }
 
@@ -694,7 +816,7 @@ export function makeRain(count: number) {
 /** The finishing controls both scenes share. */
 export const cinemaElements = () => [
   { id: 'ao', name: 'Ambient Occlusion', description: 'Contact shadows wherever things meet: under the sills, at the foot of a wall, round a boot. Hide it to save the graphics card some work.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1, canHide: true, defaultVisible: true },
-  { id: 'focus', name: 'Depth of Field', description: 'Focus on the subject of the view, the rest going soft; more is a wider aperture.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.3, canHide: true, defaultVisible: true },
+  { id: 'focus', name: 'Depth of Field', description: 'Focus on the subject of the view, the rest going soft; more is a wider aperture. Off by default: the image stays crisp.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.3, canHide: true, defaultVisible: false },
   { id: 'lens', name: 'Lens', description: 'Light shafts from the lamps and lights, ghosts mirrored across the frame, a blue anamorphic streak; they flare on the kick.', defaultBand: 'sig1', defaultAmount: 0.3, defaultLevel: 0.5, canHide: true, defaultVisible: true },
 ];
 

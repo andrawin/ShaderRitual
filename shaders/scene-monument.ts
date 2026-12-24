@@ -11,8 +11,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { SceneRuntime, ShaderDef } from '../types';
 import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
-  animateGoth, boxUV, cinemaElements, clothes, feedAudio, glowTexture, ground, loadSky, makeGoth, makeLada, makeLamp, makeRain,
-  materialOf, panelBlock, sovietImage, takePart, weathered, windowUniforms, type Goth,
+  animateGoth, cinemaElements, clothes, dressHD, feedAudio, glowTexture, ground, loadSky, makeGoth, makeLada, makeLamp, makeRain,
+  materialOf, sovietImage, takePart, weathered, windowUniforms, type Goth,
 } from './soviet-kit';
 import { Cinema, Mirror, type CinemaLight } from './soviet-cinema';
 
@@ -31,36 +31,6 @@ import { Cinema, Mirror, type CinemaLight } from './soviet-cinema';
 
 const VIEWS = ['Plaza', 'Low', 'Monument', 'Crane'];
 const GRADES = ['Colour', 'Cold', 'Noir'];
-const SIGN = 'ДОМ КУЛЬТУРЫ';
-
-/** A neon letter: a red glow drawn on a canvas, as a plane. */
-function neonLetter(ch: string) {
-  const cv = document.createElement('canvas');
-  cv.width = 128; cv.height = 160;
-  const g = cv.getContext('2d')!;
-  g.font = 'bold 128px Arial';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.shadowColor = '#ffffff';
-  g.shadowBlur = 14;
-  g.lineWidth = 9;
-  g.strokeStyle = '#ffffff';
-  g.strokeText(ch, 64, 84);
-  const t = new THREE.CanvasTexture(cv);
-  const m = new THREE.MeshBasicMaterial({ map: t, color: 0xff2020, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  return new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3), m);
-}
-
-/** A five-pointed star, extruded. */
-function starGeometry(r: number, depth: number) {
-  const s = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + Math.PI / 2;
-    const rr = i % 2 ? r * 0.42 : r;
-    if (i) s.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); else s.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-  }
-  return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false }).translate(0, 0, -depth / 2);
-}
 
 /** A flag that waves in its vertex shader. */
 function flag(color: number, windUni: { value: number }, timeUni: { value: number }) {
@@ -152,85 +122,68 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
   plaza.receiveShadow = true;
   scene.add(plaza);
 
-  // The monument: stepped plinth, pylon with its star, the head.
-  const monument = new THREE.Group();
-  for (let i = 0; i < 4; i++) {
-    const w = 22 - i * 4, h = 0.6 + (i === 3 ? 3.2 : 0);
-    const step = new THREE.Mesh(boxUV(new THREE.BoxGeometry(w, h, w * 0.7), 2), raw);
-    step.position.y = i * 0.6 + h / 2;
-    step.castShadow = step.receiveShadow = true;
-    monument.add(step);
-  }
-  const pylon = new THREE.Mesh(boxUV(new THREE.CylinderGeometry(2.2, 4.2, 46, 4, 1), 3), facade);
-  pylon.rotation.y = Math.PI / 4;
-  pylon.position.set(0, 23, -7);
-  pylon.castShadow = true;
-  monument.add(pylon);
-  const starMat = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff1010, emissiveIntensity: 2, roughness: 0.4, metalness: 0.5 });
-  const star = new THREE.Mesh(starGeometry(3.2, 0.8), starMat);
-  star.position.set(0, 49.5, -7);
-  monument.add(star);
+  // The Blender pieces: windows lit room by room, weathered concrete.
+  const wu = windowUniforms();
+  const hd = dressHD(root, wu, { snow: false });
+  const piece = (name: string, x: number, z: number, ry = 0) => {
+    const o = takePart(root, name, 1, false);
+    if (!o) return null;
+    o.position.set(x, 0, z);
+    o.rotation.y = ry;
+    scene.add(o);
+    return o;
+  };
+  // The ruby stars share one material, driven by the music.
+  const starMat = new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff1010, emissiveIntensity: 2, roughness: 0.25, metalness: 0.3 });
+  const ruby = (o: THREE.Object3D | null) => o?.traverse((m: any) => { if (m.isMesh && /^StarRuby/.test(m.material.name)) m.material = starMat; });
+
+  // The monument: granite steps and pedestal (СЛАВА ТРУДУ in bronze), the
+  // head on top in weathered concrete, the obelisk behind with its star.
+  piece('Plinth', 0, -30);
+  const obelisk = piece('Obelisk', 0, -38);
+  ruby(obelisk);
+  const star = new THREE.Object3D();
+  star.position.set(0, 49.6, -38);
+  scene.add(star);
   const starLight = new THREE.PointLight(0xff1010, 0, 40, 1.6);
-  starLight.position.set(0, 49, -5);
-  monument.add(starLight);
+  starLight.position.set(0, 49, -35.5);
+  scene.add(starLight);
+  // Floodlights in the paving, up the head and the obelisk.
+  const floods = [-8, 8].map((x) => {
+    const f = new THREE.SpotLight(0xffe8d0, 0, 70, 0.32, 0.5, 1.2);
+    f.position.set(x, 0.3, -17);
+    f.target.position.set(0, 22, -36);
+    scene.add(f, f.target);
+    return f;
+  });
   const bust = takePart(root, 'M:marble_bust_01', 30);
   if (bust) {
-    // In weathered concrete, not marble.
     bust.traverse((o: any) => { if (o.isMesh) { const m = raw.clone(); m.color.set(0x5a5650); o.material = m; } });
-    bust.position.set(0, 4.4, -1.5);
-    monument.add(bust);
+    bust.position.set(0, 5.6, -30.5);
+    scene.add(bust);
   }
-  monument.position.set(0, 0, -30);
-  scene.add(monument);
-
-  // The congress hall: a saucer on a drum, off to the left.
-  const hall = new THREE.Group();
-  const drum = new THREE.Mesh(boxUV(new THREE.CylinderGeometry(16, 18, 9, 48, 1), 3), panels);
-  drum.position.y = 4.5;
-  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(26, 15, 6, 64, 1), raw);
-  saucer.position.y = 12;
-  const lid = new THREE.Mesh(new THREE.SphereGeometry(16, 48, 12, 0, Math.PI * 2, 0, Math.PI / 2.6), raw);
-  lid.position.y = 13.5;
-  lid.scale.y = 0.45;
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(26.05, 26.05, 1.2, 64, 1, true), new THREE.MeshBasicMaterial({ color: 0xffb060 }));
-  band.position.y = 13.2;
-  for (const m of [drum, saucer, lid]) { m.castShadow = m.receiveShadow = true; }
-  hall.add(drum, saucer, lid, band);
-  const tower = new THREE.Mesh(boxUV(new THREE.BoxGeometry(5, 60, 5), 3), facade);
-  tower.position.set(22, 30, 6);
-  tower.castShadow = true;
-  hall.add(tower);
-  const star2 = new THREE.Mesh(starGeometry(2.6, 0.6), starMat);
-  star2.position.set(22, 62, 6);
-  hall.add(star2);
-  hall.position.set(-70, 0, -50);
-  hall.rotation.y = 0.5;
-  scene.add(hall);
-
-  // The house of culture across the square, its sign on the roof.
-  const wu = windowUniforms();
-  const lampModel = takePart(root, 'M:industrial_wall_lamp', 1);
-  const dk = panelBlock({ cols: 16, floors: 7, concrete: panels, uniforms: wu, seed: 7, lamp: lampModel });
-  dk.position.set(45, 0, -38);
-  dk.rotation.y = -0.6;
-  scene.add(dk);
+  // The congress hall, off to the left: a saucer on a finned drum, its tower.
+  ruby(piece('Saucer', -70, -50, 0.5));
+  // The House of Culture across the square, its neon on the roof.
+  const dk = piece('DK', 45, -38, -1.05);
   const letters: THREE.Mesh[] = [];
-  const sign = new THREE.Group();
-  [...SIGN].forEach((ch, i) => {
-    if (ch === ' ') return;
-    const l = neonLetter(ch);
-    l.position.set((i - (SIGN.length - 1) / 2) * 2.3, 0, 0);
-    sign.add(l);
-    letters.push(l);
+  dk?.traverse((o: any) => {
+    const m = /^Neon_(\d+)$/.exec(o.name);
+    if (!m || !o.isMesh) return;
+    o.material = new THREE.MeshBasicMaterial({ color: 0xff2020 });
+    o.castShadow = false;
+    letters[+m[1]] = o;
   });
-  sign.position.set(0, 7 * 2.8 + 0.6 + 2.6, 6.3);
-  dk.add(sign);
   const signLight = new THREE.PointLight(0xff2020, 0, 45, 1.5);
-  signLight.position.set(0, 20, 10);
-  dk.add(signLight);
-  // More blocks behind, in the rain.
+  signLight.position.set(0, 16.5, 12);
+  dk?.add(signLight);
+  // Planters, and more blocks behind in the rain.
+  for (const [x, z] of [[-13, -5], [-21, -15], [21, -17], [-6, 9]]) piece('Planter', x, z);
+  const kinds = [takePart(root, 'Block_A', 1, false), takePart(root, 'Block_B', 1, false)];
   for (let i = 0; i < 7; i++) {
-    const b = panelBlock({ cols: 10 + Math.floor(hash(i) * 10), floors: 9 + (i % 3) * 4, concrete: panels, uniforms: wu, seed: 20 + i });
+    const src = kinds[i % 2];
+    if (!src) continue;
+    const b = src.clone();
     const a = -0.4 + i * 0.35;
     b.position.set(Math.sin(a) * 160, 0, -Math.cos(a) * 160 - 20);
     b.rotation.y = -a;
@@ -248,8 +201,9 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
     scene.add(pole, f);
   }
   const lamps: ReturnType<typeof makeLamp>[] = [];
-  for (const [x, z, ry, sh] of [[-24, -10, 0.6, 0], [24, -10, -0.6, 1], [-24, 18, 2.4, 0], [24, 18, -2.4, 0], [0, 30, Math.PI, 0]] as const) {
-    const l = makeLamp(raw, glow, !!sh);
+  const lampModel = takePart(root, 'Lamp', 1, false);
+  for (const [x, z, ry, sh] of [[-24, -10, 0.6, 0], [24, -10, -0.6, 1], [-24, 18, 2.4, 0], [24, 18, -2.4, 0], [8, 36, Math.PI, 0]] as const) {
+    const l = makeLamp(raw, glow, !!sh, lampModel);
     l.g.position.set(x, 0, z);
     l.g.rotation.y = ry;
     scene.add(l.g);
@@ -266,8 +220,8 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
   put('M:concrete_road_barrier_02', 28, 6, 0.3);
   put('M:metal_trash_can', -27, 2, 1.1);
   put('M:Barrel_01', 27, 9, 0);
-  const box = put('M:boombox', 1.5, -21.8, 0.1, 1.2);
-  if (box) box.position.y = 0.6;
+  const box = put('M:boombox', 1.5, -21.5, 0.1, 1.2);
+  if (box) box.position.y = 0.45;
   const poleA = takePart(root, 'M:pole_a', 1.4);
   if (poleA) for (let i = 0; i < 4; i++) { const p = i ? poleA.clone() : poleA; p.position.set(60 + i * 24, 0, 30 - i * 10); scene.add(p); }
 
@@ -369,6 +323,7 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
       starMat.emissiveIntensity = sv * (1.5 + pulse * 1.5);
       starLight.color.copy(cS);
       starLight.intensity = sv * 120;
+      for (const f of floods) { f.color.setRGB(1, 0.92, 0.82).lerp(cS, 0.15); f.intensity = (0.5 + sv * 0.5) * 900; }
       wu.uTime.value = now;
       wu.uLit.value = 0.3;
       wu.uVU.value = shown(u, 'meter') ? Math.min(1, react(u, 'meter')) : 0;
@@ -383,11 +338,15 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
       lamps.forEach((l, i) => {
         const on = hash(Math.floor(now * (4 + i * 2)) * 1.3 + i) > 0.05 ? 1 : 0.15;
         l.light.color.copy(cL);
-        l.light.intensity = lv * on * 80;
+        l.light.intensity = lv * on * 50;
         (l.bulb.material as THREE.SpriteMaterial).color.copy(cL).multiplyScalar(lv * on * 1.1);
         (l.cone.material as THREE.MeshBasicMaterial).color.copy(cL);
         (l.cone.material as THREE.MeshBasicMaterial).opacity = lv * on * (0.005 + rv * 0.012);
       });
+
+      // The saucer's band and the glazed lobbies, lit like the lamps.
+      for (const m of hd.get('HallGlow') ?? []) { m.emissive.copy(cL); m.emissiveIntensity = 0.6 + lv * 1.6; }
+      for (const m of hd.get('Lobby') ?? []) { m.emissive.copy(cL).lerp(new THREE.Color(1, 0.75, 0.45), 0.5); m.emissiveIntensity = 0.45; }
 
       // Rain on the stone.
       rain.uniforms.uTime.value = now;

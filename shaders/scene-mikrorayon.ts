@@ -4,15 +4,17 @@
  *
  * Props, materials and sky from Poly Haven (CC0, polyhaven.com); the Lada is
  * "Old Car - VAZ 2107" by Arkady Gribachev, CC-BY-4.0. Prepared by
- * tools/prep-soviet.mjs. The blocks, the goths and the rest are built here.
+ * tools/prep-soviet.mjs. The blocks, the bus stop, the kiosk, the garages, the
+ * playground rocket and the heating mains are modelled and their occlusion
+ * baked in Blender by tools/build-soviet.py; the goths are built here.
  */
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { SceneRuntime, ShaderDef } from '../types';
 import { hash, imageHead, linColour, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
-  animateGoth, boxUV, cinemaElements, clothes, feedAudio, glowTexture, ground, loadSky, makeGoth, makeLada, makeLamp, makeSnow,
-  materialOf, panelBlock, sovietImage, takePart, weathered, windowUniforms, type Goth,
+  animateGoth, cinemaElements, clothes, dressHD, feedAudio, glowTexture, ground, loadSky, makeGoth, makeLada, makeLamp, makeSnow,
+  materialOf, sovietImage, takePart, weathered, windowUniforms, type Goth,
 } from './soviet-kit';
 import { Cinema, type CinemaLight } from './soviet-cinema';
 
@@ -47,78 +49,21 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 
-/** A Soviet bus stop: a concrete back wall with a mosaic, a slab roof, a bench. */
-function busStop(concrete: THREE.Material) {
-  const g = new THREE.Group();
-  const cv = document.createElement('canvas');
-  cv.width = 512; cv.height = 256;
-  const x = cv.getContext('2d')!;
-  // A mosaic: a sun over a rocket, in small tiles, faded.
-  const pal = ['#c9452f', '#e0a83a', '#2f6aa8', '#e8e2d2', '#3a8a6a', '#1c2430'];
-  for (let i = 0; i < 64; i++) for (let j = 0; j < 32; j++) {
-    const u = i / 64, v = j / 32;
-    let c = pal[5];
-    const dx = u - 0.3, dy = v - 0.35;
-    if (dx * dx * 4 + dy * dy * 4 < 0.05) c = pal[1];
-    else if (Math.abs(u - 0.62) < 0.03 && v > 0.25 && v < 0.85) c = pal[3];
-    else if (v > 0.8) c = pal[2];
-    else if ((i + j * 3) % 11 === 0) c = pal[0];
-    else if (v > 0.55 && Math.abs(u - 0.62) < 0.08 + (v - 0.55)) c = pal[4];
-    x.fillStyle = c;
-    x.globalAlpha = 0.75 + Math.random() * 0.25;
-    x.fillRect(i * 8, j * 8, 7, 7);
-  }
-  const mosaic = new THREE.CanvasTexture(cv);
-  mosaic.colorSpace = THREE.SRGBColorSpace;
-  const wall = new THREE.Mesh(boxUV(new THREE.BoxGeometry(6, 2.8, 0.25), 2), concrete);
-  wall.position.set(0, 1.4, -0.9);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 2.4), new THREE.MeshStandardMaterial({ map: mosaic, roughness: 0.6 }));
-  face.position.set(0, 1.45, -0.76);
-  const roof = new THREE.Mesh(boxUV(new THREE.BoxGeometry(6.6, 0.22, 2.6), 2), concrete);
-  roof.position.set(0, 2.95, 0);
-  roof.rotation.x = -0.12;
-  const bench = new THREE.Mesh(boxUV(new THREE.BoxGeometry(4, 0.12, 0.5), 1), concrete);
-  bench.position.set(0, 0.45, -0.5);
-  for (const m of [wall, roof, bench]) { m.castShadow = m.receiveShadow = true; }
-  g.add(wall, face, roof, bench);
-  return g;
-}
-
-/** Heating pipes on supports, with an expansion arch where they cross the path. */
-function heatingPipes(steel: THREE.Material, concrete: THREE.Material) {
-  const g = new THREE.Group();
-  const pts = [[0, 1, -40], [0, 1, -6], [0, 5, -4], [0, 5, 4], [0, 1, 6], [0, 1, 40]].map(([x, y, z]) => new THREE.Vector3(x, y, z));
-  for (const off of [-0.35, 0.35]) {
-    const path = new THREE.CurvePath<THREE.Vector3>();
-    for (let i = 0; i < pts.length - 1; i++) path.add(new THREE.LineCurve3(pts[i].clone().setX(off), pts[i + 1].clone().setX(off)));
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(path as any, 120, 0.22, 10), steel);
-    tube.castShadow = tube.receiveShadow = true;
-    g.add(tube);
-  }
-  for (let z = -38; z <= 38; z += 6) {
-    if (Math.abs(z) < 7) continue;
-    const s = new THREE.Mesh(boxUV(new THREE.BoxGeometry(1.4, 0.75, 0.4), 1), concrete);
-    s.position.set(0, 0.38, z);
-    s.castShadow = true;
-    g.add(s);
-  }
-  return g;
-}
-
 function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): SceneRuntime {
   const scene = new THREE.Scene();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const glow = glowTexture();
 
-  const panel = materialOf(root, 'concrete_slab_wall_02', 0xb8b4ac);
   const concrete = materialOf(root, 'concrete_wall_008', 0xa8a49c);
   const snow = materialOf(root, 'snow_02', 0xdfe6f0);
   const road = materialOf(root, 'asphalt_snow');
   const tiles = materialOf(root, 'floor_tiles_09', 0xc8c4bc);
-  const steel = new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.35, metalness: 0.85 });
   // Weathered: rain streaks and grime, and snow on everything that faces up.
-  for (const m of [panel, concrete]) weathered(m, { snow: true });
+  weathered(concrete, { snow: true });
+  // The Blender pieces: windows lit room by room, snow on the sills and canopies.
+  const wu = windowUniforms();
+  const hd = dressHD(root, wu, { snow: true });
   const cl = clothes(root);
 
   // The ground: snow, a road along the front, the pavement of Soviet tiles.
@@ -133,37 +78,50 @@ function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): S
   walk.receiveShadow = true;
   scene.add(roadM, walk);
 
-  // The blocks: four round the courtyard, more behind in the haze.
-  const wu = windowUniforms();
-  const lampModel = takePart(root, 'M:industrial_wall_lamp', 1);
-  const blocks: THREE.Group[] = [];
-  const block = (cols: number, floors: number, x: number, z: number, ry: number, seed: number) => {
-    const b = panelBlock({ cols, floors, concrete: panel, uniforms: wu, seed, lamp: lampModel });
+  // The blocks, their entrances to the courtyard: a nine-storey slab at the
+  // back, a twelve on the left, a sixteen-storey tower on the right, more
+  // behind in the haze. Each a copy; the windows differ by where it stands.
+  const kinds = { A: takePart(root, 'Block_A', 1, false), B: takePart(root, 'Block_B', 1, false), T: takePart(root, 'Block_T', 1, false) };
+  const block = (k: keyof typeof kinds, x: number, z: number, ry: number) => {
+    const src = kinds[k];
+    if (!src) return;
+    const b = src.clone();
     b.position.set(x, 0, z);
     b.rotation.y = ry;
     scene.add(b);
-    blocks.push(b);
-    return b;
   };
-  block(14, 9, 0, -30, Math.PI, 1);
-  block(10, 12, -38, -4, Math.PI / 2, 2);
-  block(9, 16, 36, -6, -Math.PI / 2, 3);
+  block('A', 0, -30, 0);
+  block('B', -38, -4, Math.PI / 2);
+  block('T', 36, -6, -Math.PI / 2);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 1.6 - Math.PI * 1.3;
     const r = 95 + hash(i * 3.1) * 70;
-    block(8 + Math.floor(hash(i * 1.7) * 12), 9 + Math.floor(hash(i * 2.3) * 3) * 4 + (i % 3 === 0 ? 7 : 0), Math.cos(a) * r, Math.sin(a) * r * 0.8 - 20, -a + Math.PI / 2, 10 + i);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r * 0.8 - 20;
+    block((['A', 'B', 'T', 'A', 'T'] as const)[i % 5], x, z, Math.atan2(-x, -z));
   }
-
-  // The bus stop by the road, a goth waiting in it with a boombox.
-  const stop = busStop(concrete);
-  // Its back to the courtyard, the mosaic facing the road.
-  stop.position.set(-8, 0, 19.5);
-  scene.add(stop);
+  const piece = (name: string, x: number, z: number, ry = 0) => {
+    const o = takePart(root, name, 1, false);
+    if (!o) return null;
+    o.position.set(x, 0, z);
+    o.rotation.y = ry;
+    scene.add(o);
+    return o;
+  };
+  // The bus stop by the road, its mosaic to the courtyard, a goth waiting in
+  // it with a boombox; a news kiosk; lock-up garages behind the fence; the
+  // playground rocket; benches by the entrances.
+  piece('BusStop', -8, 19.5);
+  piece('Kiosk', -21, 16.6);
+  piece('Garages', -17, -19);
+  piece('Rocket', 15, -12, 0.4);
+  const bench = takePart(root, 'Bench', 1, false);
+  if (bench) for (const [x, z] of [[-14, -20.6], [4.2, -20.6], [-28.4, 4.5]]) { const b2 = bench.clone(); b2.position.set(x, 0, z); if (x < -20) b2.rotation.y = Math.PI / 2; scene.add(b2); }
 
   // Lamps along the road and one in the courtyard (that one casts shadows).
   const lamps: ReturnType<typeof makeLamp>[] = [];
+  const lampModel = takePart(root, 'Lamp', 1, false);
   for (const [x, z, ry, sh] of [[-28, 20.5, Math.PI, 0], [-2, 20.5, Math.PI, 0], [24, 20.5, Math.PI, 0], [4, -12, 0.4, 1]] as const) {
-    const l = makeLamp(concrete, glow, !!sh);
+    const l = makeLamp(concrete, glow, !!sh, lampModel);
     l.g.position.set(x, 0, z);
     l.g.rotation.y = ry;
     scene.add(l.g);
@@ -218,9 +176,8 @@ function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): S
     p2.position.set(-27 + i * 1.95, 0, -14);
     scene.add(p2);
   }
-  const pipes = heatingPipes(steel, concrete);
-  pipes.position.set(-26, 0, 0);
-  scene.add(pipes);
+  // The heating mains, arched where the path crosses them.
+  piece('Pipes', -26, -13);
 
   // The goths: four round the fire, one at the bus stop, two by the car.
   const goths: Goth[] = [];
@@ -350,6 +307,11 @@ function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): S
         (l.cone.material as THREE.MeshBasicMaterial).opacity = lv * on * (0.008 + react(u, 'snow') * 0.012);
       });
 
+      // The lamps over the entrances follow the street lamps; the kiosk and
+      // the open garage are lit like the windows.
+      for (const m of hd.get('EntryLamp') ?? []) { m.emissive.copy(cL); m.emissiveIntensity = lv * 2.5; }
+      for (const m of hd.get('Lobby') ?? []) { m.emissive.copy(cW); m.emissiveIntensity = 0.9 + wu.uLit.value * 0.6; }
+
       // The fire: taller and brighter with the low end; sparks on the kick.
       const fv = shown(u, 'fire') ? react(u, 'fire') : 0;
       const fl = 0.75 + 0.25 * Math.sin(now * 13) * Math.sin(now * 7.3);
@@ -397,7 +359,7 @@ function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): S
       steam.forEach((p, i) => {
         p.age += wdt;
         const a = p.age;
-        p.s.position.set(-26 + Math.sin(i) * 0.4 + a * wv * 1.5, 5.2 + a * 1.6, Math.cos(i * 2) * 0.6);
+        p.s.position.set(-26 + Math.sin(i) * 0.4 + a * wv * 1.5, 5.4 + a * 1.6, -13 + Math.cos(i * 2) * 0.6);
         p.s.scale.setScalar(0.8 + a * 2.2);
         (p.s.material as THREE.SpriteMaterial).opacity = a < 3 ? 0.35 * (1 - a / 3) * Math.min(1, stv + 0.2) : 0;
         (p.s.material as THREE.SpriteMaterial).color.copy(cL).lerp(new THREE.Color(1, 1, 1), 0.5).multiplyScalar(0.6);
@@ -528,7 +490,7 @@ export const mikrorayon: ShaderDef = {
     { id: 'wind', name: 'Wind', description: 'Blowing the snow, the sparks and the steam.', defaultBand: 'mid', defaultAmount: 0.5, defaultLevel: 0.2, canHide: true, defaultVisible: true },
     { id: 'haze', name: 'Haze', description: 'The air: its colour (and the low cloud\'s), and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.3, canHide: true, defaultVisible: true, defaultColor: '#2a1e1a' },
     ...cinemaElements(),
-    { id: 'grade', name: 'Grade', description: 'Colour, Cold (drained, blue in the shadows), or Noir (black and white, hard).', defaultBand: 'none', defaultAmount: 0, defaultLevel: 3 / GRADES.length, canHide: false, defaultVisible: true, options: GRADES },
+    { id: 'grade', name: 'Grade', description: 'Colour, Cold (drained, blue in the shadows), or Noir (black and white, hard).', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / GRADES.length, canHide: false, defaultVisible: true, options: GRADES },
     { id: 'grain', name: 'Grain', description: 'Film grain.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'bloom', name: 'Bloom', description: 'How far the light spills.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.5, canHide: false, defaultVisible: true },
   ],

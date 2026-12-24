@@ -1133,6 +1133,7 @@ export class ShaderRitualApp extends LitElement {
       navigator.mediaDevices?.addEventListener?.('devicechange', this.refreshCameras);
     }
     if (this.isMain) {
+      setInterval(this.runCycles, 40);
       (window as any).__srAdoptCapture = (stream: MediaStream, from: Window | null) =>
         this.adoptCapture(stream, from);
       window.addEventListener('keydown', (e) => {
@@ -2653,6 +2654,43 @@ OSCdef(\\srDirt, { |msg, time|
 
   /* --------------------------- Config ---------------------------- */
 
+  /* ------------------------- Menu auto-cycle ------------------------ */
+
+  /** When each cycling menu last stepped, by shader:element, in seconds. */
+  private cycleAt: Record<string, number> = {};
+  private cycleHits = -1;
+
+  /**
+   * Step menu elements set to cycle (Auto: every N bars, or on the Kick).
+   * Runs in the render window only; the change reaches the panel like any
+   * other, so the menu there follows.
+   */
+  private runCycles = () => {
+    const id = this.config.activeShader;
+    const els = this.config.shaders[id]?.elements;
+    if (!els) return;
+    const def = getShader(id);
+    const now = performance.now() / 1000;
+    const bar = 240 / (this.config.camera?.bpm > 0 ? this.config.camera.bpm : 120);
+    const hits = this.viewEl?.getSignalHits?.()?.sig1 ?? 0;
+    const hit = this.cycleHits >= 0 && hits > this.cycleHits;
+    this.cycleHits = hits;
+    for (const meta of def.elements) {
+      const n = meta.options?.length ?? 0;
+      const s = els[meta.id];
+      if (n < 2 || !s?.cycle || s.cycle === 'off') continue;
+      const key = `${id}:${meta.id}`;
+      const bars = s.cycle === 'hit' ? 2 : parseInt(s.cycle.slice(1), 10) || 4;
+      const last = this.cycleAt[key] ??= now;
+      const due = now - last >= bars * bar - 0.01;
+      if (!due || (s.cycle === 'hit' && !hit)) continue;
+      // On the bar grid when it can be (no drift), from now after a pause.
+      this.cycleAt[key] = s.cycle !== 'hit' && now - last < (bars + 1) * bar ? last + bars * bar : now;
+      const cur = Math.min(n - 1, Math.floor(Math.min(1.999, Math.max(0, s.level)) * n / 2));
+      this.updateConfig(`shaders.${id}.elements.${meta.id}.level`, (((cur + 1) % n + 0.5) * 2) / n);
+    }
+  };
+
   private updateConfig = (key: string, value: any) => {
     const keys = key.split('.');
     let ref: any = this.config;
@@ -3659,6 +3697,14 @@ OSCdef(\\srDirt, { |msg, time|
                     @change=${(e: any) =>
                       this.updateConfig(levelPath, ((parseInt(e.target.value, 10) + 0.5) * 2) / n)}>
                     ${meta.options!.map((o, i) => html`<option value=${String(i)}>${o}</option>`)}
+                  </select>
+                </div>
+                <div class="control-row">
+                  <label title="Step to the next ${meta.name.toLowerCase()} on its own: every few bars at the tempo in Camera · Motion, or on a Kick hit at least two bars after the last change">Auto</label>
+                  <select .value=${live(setting.cycle || 'off')}
+                    @change=${(e: any) => this.updateConfig(`shaders.${shaderId}.elements.${elementId}.cycle`, e.target.value)}>
+                    ${[['off', 'Off'], ['b2', 'Every 2 bars'], ['b4', 'Every 4 bars'], ['b8', 'Every 8 bars'], ['b16', 'Every 16 bars'], ['hit', 'On Kick hits']]
+                      .map(([v, l]) => html`<option value=${v}>${l}</option>`)}
                   </select>
                 </div>`;
             })()

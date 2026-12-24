@@ -2,7 +2,11 @@
  * Prepare the Mikrorayon and Monument scenes from Poly Haven (CC0) and the Lada.
  *
  *     npm i --no-save @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer@0.22 sharp
- *     node tools/prep-soviet.mjs
+ *     node tools/prep-soviet.mjs [<work dir>]
+ *
+ * With <work dir>, also merges the architecture built by tools/build-soviet.py
+ * (soviet-<scene>-raw.glb: the panel blocks, the bus stop, the monument...),
+ * whose roots keep their names.
  *
  * Downloads (and caches in tools/source/polyhaven/) the Poly Haven props and
  * material sets listed below, in glTF at 1k (props) or 2k (materials for the
@@ -45,6 +49,9 @@ const SCENES = {
 };
 
 const CACHE = 'tools/source/polyhaven';
+const WORK = process.argv[2];
+// Prune keeps vertex attributes no texture reads: the windows' second UV map
+// (their place on the facade) is read by the app's own shader.
 async function json(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${r.status} ${url}`);
@@ -81,7 +88,9 @@ async function part(path, name, tex, groups, swatch) {
   const doc = await io.read(path);
   const scene = doc.getRoot().listScenes()[0];
   const top = scene.listChildren();
-  if (groups) {
+  if (name === null) {
+    // The Blender build: its roots already carry the app's names.
+  } else if (groups) {
     for (const [g, re] of Object.entries(groups)) {
       const root = doc.createNode(g);
       for (const n of top) if (re.test(n.getName())) { scene.removeChild(n); root.addChild(n); }
@@ -103,7 +112,10 @@ async function part(path, name, tex, groups, swatch) {
       prim.setIndices(doc.createAccessor().setType('SCALAR').setBuffer(buf).setArray(new Uint16Array([0, 2, 1, 0, 3, 2])));
     }
   }
-  await doc.transform(prune(), textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [tex, tex], quality: 82 }));
+  // Baked occlusion keeps its size (the atlases are 2048); everything else to tex.
+  await doc.transform(prune({ keepAttributes: true }),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', slots: /^occlusion/, quality: 80 }),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', slots: /^(?!occlusion)/, resize: [tex, tex], quality: 82 }));
   return doc;
 }
 
@@ -118,6 +130,10 @@ for (const [scene, spec] of Object.entries(SCENES)) {
     parts.push([await gltfOf(id, res), `T:${id}`, res === '1k' ? 1024 : 2048, null, true]);
   }
   parts.push(['tools/source/old-car-vaz-2107.glb', 'Car', 1024, null, false]);
+  // The architecture, from tools/build-soviet.py, if its work dir is given.
+  const raw = WORK && `${WORK}/soviet-${scene}-raw.glb`;
+  if (raw && existsSync(raw)) parts.push([raw, null, 1024, null, false]);
+  else if (WORK) throw new Error(`no ${raw}: run tools/build-soviet.py first`);
   let out = null;
   for (const [path, name, tex, groups, swatch] of parts) {
     const doc = await part(path, name, tex, groups, swatch);
@@ -129,7 +145,7 @@ for (const [scene, spec] of Object.entries(SCENES)) {
       s.dispose();
     }
   }
-  await out.transform(unpartition(), dedup(), prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+  await out.transform(unpartition(), dedup(), prune({ keepAttributes: true }), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizeTexcoord: 14 }));
   await io.write(`public/scenes/${scene}.glb`, out);
   // The sky, for lighting and reflections.
   const files = await json(`https://api.polyhaven.com/files/${spec.hdri}`);

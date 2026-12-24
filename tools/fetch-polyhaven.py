@@ -1,7 +1,9 @@
 """
 Fetch the Poly Haven assets Trassa is built from (all CC0, polyhaven.com/license).
 
-    python tools/fetch-polyhaven.py <dir>
+    python tools/fetch-polyhaven.py <dir> [--soviet]
+
+With --soviet, also what tools/build-soviet.py needs (Mikrorayon, Monument).
 
 Writes <dir>/models/<id>/<id>.gltf, <dir>/tex/<id>_<map>_<res>.jpg and <dir>/hdr/<id>_4k.hdr.
 """
@@ -17,6 +19,10 @@ MODELS = ['concrete_road_barrier', 'concrete_road_barrier_02', 'Barrel_01', 'bar
 TEX_1K = ['withered_grass', 'sparse_grass', 'gravel_ground_01', 'bark_brown_02', 'rusty_metal_02', 'rusty_metal_04', 'concrete_wall_008', 'worn_plaster_wall',
           'dirty_concrete', 'factory_brick', 'concrete_layers_02']
 TEX_2K = ['asphalt_02', 'asphalt_04']
+if '--soviet' in sys.argv:
+    MODELS = []
+    TEX_1K = TEX_1K + ['corrugated_iron_02', 'granite_wall', 'painted_metal_shutter', 'green_metal_rust', 'blue_metal_plate', 'concrete_floor_worn_001', 'painted_concrete']
+    TEX_2K = []
 SKIES = ['kloofendal_48d_partly_cloudy_puresky', 'table_mountain_2_puresky', 'kloppenheim_07_puresky']
 
 
@@ -47,6 +53,6 @@ def texture(i, res):
 
 with cf.ThreadPoolExecutor(8) as ex:
     jobs = [ex.submit(model, i) for i in MODELS] + [ex.submit(texture, i, '1k') for i in TEX_1K] + [ex.submit(texture, i, '2k') for i in TEX_2K]
-    jobs += [ex.submit(save, files(i)['hdri']['4k']['hdr']['url'], f'{OUT}/hdr/{i}_4k.hdr') for i in SKIES]
+    if '--soviet' not in sys.argv: jobs += [ex.submit(save, files(i)['hdri']['4k']['hdr']['url'], f'{OUT}/hdr/{i}_4k.hdr') for i in SKIES]
     for j in jobs: j.result()
 print('ok')

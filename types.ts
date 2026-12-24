@@ -118,6 +118,13 @@ export interface ElementSetting {
   visible: boolean;
   /** For colour elements: the picked colour, as sRGB hex. */
   color?: string;
+  /**
+   * For menu elements (View and the like): step to the next option on its
+   * own. 'b2' / 'b4' / 'b8' / 'b16': every so many bars at the camera tempo;
+   * 'hit': on the first Kick hit at least two bars after the last change.
+   * Absent or 'off': only by hand.
+   */
+  cycle?: string;
 }
 
 /** Saved settings for a single shader (keyed by element id). */

@@ -378,9 +378,15 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   concrete, snowy asphalt, Soviet sidewalk tiles, granite, wool, velvet and
   leather; the *Night Bridge* and *Modern Buildings Night* skies), and the Lada,
   "[Old Car - VAZ 2107](https://sketchfab.com/3d-models/old-car-vaz-2107-91270dab9d1a47c7ba7ffaaf8c8b0beb)"
-  by [Arkady Gribachev](https://sketchfab.com/prephonat), CC-BY-4.0. Fetched
-  and packed by `tools/prep-soviet.mjs`; the blocks, monument, bus stop, goths
-  and the rest are built in `shaders/soviet-kit.ts`.
+  by [Arkady Gribachev](https://sketchfab.com/prephonat), CC-BY-4.0. The
+  architecture (panel blocks, bus stop, kiosk, garages, playground rocket,
+  heating mains, plinth, obelisk, congress hall, House of Culture and its
+  neon) is modelled and its occlusion baked in Blender by
+  `tools/build-soviet.py`, textured with Poly Haven materials (CC0: those of
+  Trassa, plus corrugated iron, granite wall, painted metal shutter, rusty
+  green and blue metal, worn concrete floor and painted concrete), fetched by
+  `tools/fetch-polyhaven.py --soviet`. `tools/prep-soviet.mjs <work dir>` packs
+  it all; the goths are built in `shaders/soviet-kit.ts`.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);
