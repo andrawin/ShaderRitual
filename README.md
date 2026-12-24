@@ -346,6 +346,16 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   "[Road](https://sketchfab.com/3d-models/road-675cdc0e79544cbe9e46f9f22d768955)" by [aesre938](https://sketchfab.com/azizelabed84);
   "[Post-apocalyptic buildings](https://sketchfab.com/Helindu)" by [Helindu](https://sketchfab.com/Helindu) (two of its six buildings).
   Simplified, textures compressed and merged into one file by `tools/prep-trassa.mjs`.
+- **Mikrorayon** and **Monument** use props, materials and night skies from
+  [Poly Haven](https://polyhaven.com) (CC0: a fire barrel, bins, tyres,
+  barriers, a hydrant, a television, a boombox, a car under a tarp,
+  electricity poles, a chain-link fence, wall lamps, a marble bust; precast
+  concrete, snowy asphalt, Soviet sidewalk tiles, granite, wool, velvet and
+  leather; the *Night Bridge* and *Modern Buildings Night* skies), and the Lada,
+  "[Old Car - VAZ 2107](https://sketchfab.com/3d-models/old-car-vaz-2107-91270dab9d1a47c7ba7ffaaf8c8b0beb)"
+  by [Arkady Gribachev](https://sketchfab.com/prephonat), CC-BY-4.0. Fetched
+  and packed by `tools/prep-soviet.mjs`; the blocks, monument, bus stop, goths
+  and the rest are built in `shaders/soviet-kit.ts`.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);

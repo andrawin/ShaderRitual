@@ -80,6 +80,8 @@ import { mandeg } from './shaders/scene-mandeg';
 import { derelict } from './shaders/scene-derelict';
 import { substation } from './shaders/scene-substation';
 import { trassa } from './shaders/scene-trassa';
+import { mikrorayon } from './shaders/scene-mikrorayon';
+import { monument } from './shaders/scene-monument';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -150,6 +152,8 @@ export const SHADERS: ShaderDef[] = [
   derelict,
   substation,
   trassa,
+  mikrorayon,
+  monument,
 ];
 
 /** Fresh camera / motion rig defaults. */

@@ -34,3 +34,5 @@ tools/source/abandoned-building.glb
 tools/source/road-hd.glb
 tools/source/road-props.glb
 tools/source/post-apocalyptic-buildings.glb
+# Poly Haven downloads for tools/prep-soviet.mjs (cached; re-fetched on demand).
+tools/source/polyhaven/
