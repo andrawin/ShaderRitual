@@ -40,3 +40,5 @@ tools/source/polyhaven/
 tools/source/rusthowl.glb
 tools/source/hell-arena.glb
 tools/source/death-valley.glb
+# The characters of Mikrorayon and Monument (tools/build-goths.py reads them; CC-BY).
+tools/source/goths/

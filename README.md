@@ -407,7 +407,18 @@ changes (another network), add the app again from the new address.
   Trassa, plus corrugated iron, granite wall, painted metal shutter, rusty
   green and blue metal, worn concrete floor and painted concrete), fetched by
   `tools/fetch-polyhaven.py --soviet`. `tools/prep-soviet.mjs <work dir>` packs
-  it all; the goths are built in `shaders/soviet-kit.ts`.
+  it all. The people are six characters by
+  [Atahan3D](https://sketchfab.com/Atahan3D), all
+  [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
+  "[KRYPTANE // The Phantom Enforcer](https://sketchfab.com/Atahan3D)",
+  "[VEXA // Cyber Assassin](https://sketchfab.com/Atahan.Danaci)",
+  "[SHADOW WRAITH // The Silent Blade](https://sketchfab.com/Atahan3D)",
+  "[NOCTURNE HUNTER // The Black Veil](https://sketchfab.com/Atahan3D)",
+  "[RIFFMAW // The Ironpunk Ravager](https://sketchfab.com/Atahan3D)" and
+  "[KAZVOREN // The Chrome Syndicate](https://sketchfab.com/Atahan3D)";
+  `tools/build-goths.py` (Blender) rigs their spines and keys their idle,
+  sway and nod, and `tools/prep-goths.mjs` packs them into
+  `public/scenes/goths.glb`, which both scenes load.
 - **Bonebound** walks
   "[RUSTHOWL // The Bonebound Renegade](https://sketchfab.com/3d-models/rusthowl-the-bonebound-renegade-933907e14aae417bab6a01ae3e14d54f)"
   by [Atahan3D](https://sketchfab.com/Atahan3D) through

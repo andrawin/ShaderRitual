@@ -4,15 +4,16 @@
  *
  * Props, materials and sky from Poly Haven (CC0, polyhaven.com); the Lada is
  * "Old Car - VAZ 2107" by Arkady Gribachev, CC-BY-4.0. Prepared by
- * tools/prep-soviet.mjs. The architecture, the goths and the rest are built here.
+ * tools/prep-soviet.mjs. The people are Atahan3D's characters (CC-BY-4.0),
+ * rigged by tools/build-goths.py.
  */
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { SceneRuntime, ShaderDef } from '../types';
 import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
-  animateGoth, cinemaElements, clothes, dressHD, feedAudio, glowTexture, ground, loadSky, makeGoth, makeLada, makeLamp, makeRain,
-  materialOf, sovietImage, takePart, weathered, windowUniforms, type Goth,
+  animateActor, cinemaElements, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeRain,
+  materialOf, sovietImage, takePart, weathered, windowUniforms, type Actor, type CastId,
 } from './soviet-kit';
 import { Cinema, Mirror, type CinemaLight } from './soviet-cinema';
 
@@ -52,7 +53,8 @@ function flag(color: number, windUni: { value: number }, timeUni: { value: numbe
   return mesh;
 }
 
-function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): SceneRuntime {
+async function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
+  const cast = await loadCast();
   const scene = new THREE.Scene();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -63,7 +65,6 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
   const panels = materialOf(root, 'concrete_panels', 0xa8a49c);
   const raw = materialOf(root, 'concrete_wall_006', 0x9c988f);
   for (const m of [facade, panels, raw]) weathered(m);
-  const cl = clothes(root);
   const mirror = new Mirror(0);
 
   // The plaza: wet granite, ringed by the rain.
@@ -225,18 +226,20 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
   const poleA = takePart(root, 'M:pole_a', 1.4);
   if (poleA) for (let i = 0; i < 4; i++) { const p = i ? poleA.clone() : poleA; p.position.set(60 + i * 24, 0, 30 - i * 10); scene.add(p); }
 
-  // The goths: five dancing at the steps, two under umbrellas, two by the car.
-  const goths: Goth[] = [];
-  const goth = (x: number, z: number, fx: number, fz: number, opts: { umbrella?: boolean; smoke?: boolean } = {}) => {
-    const gg = makeGoth(goths.length * 1.9 + 0.7, glow, { ...opts, clothes: cl });
-    gg.g.position.set(x, 0, z);
-    gg.g.rotation.y = Math.atan2(fx - x, fz - z);
-    scene.add(gg.g);
-    goths.push(gg);
+  // The people: five dancing at the steps, two by the car (Kazvoren squatting).
+  const goths: Actor[] = [];
+  const goth = (id: CastId, x: number, z: number, fx: number, fz: number) => {
+    const a = cast.spawn(id, goths.length * 1.9 + 0.7);
+    if (!a) return;
+    a.g.position.set(x, 0, z);
+    a.g.rotation.y = Math.atan2(fx - x, fz - z);
+    scene.add(a.g);
+    goths.push(a);
   };
-  for (let i = 0; i < 5; i++) goth(-3.5 + i * 1.7 + (hash(i) - 0.5), -15 + (hash(i * 3) - 0.5) * 2, 0, 0, { umbrella: i === 1 || i === 4 });
-  goth(9.5, 4, 12, 8, { smoke: true });
-  goth(10.6, 3.2, 12, 8);
+  (['vexa', 'riffmaw', 'nocturne-hunter', 'shadow-wraith', 'kryptane'] as CastId[]).forEach((id, i) =>
+    goth(id, -3.6 + i * 1.8 + (hash(i) - 0.5) * 0.6, -15 + (hash(i * 3) - 0.5) * 2, 0, 0));
+  goth('kazvoren', 9.5, 4, 12, 8);
+  goth('shadow-wraith', 10.8, 3.0, 12, 8);
 
   // The Lada, its lights on the dancers.
   const lada = makeLada(root, glow, 0x3a0a0a);
@@ -394,7 +397,7 @@ function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
 
       // The goths dance.
       const dance = shown(u, 'goths') ? react(u, 'goths') : 0;
-      for (const m of goths) { m.g.visible = shown(u, 'goths'); animateGoth(m, t, beatF, pulse, dance); }
+      for (const m of goths) { m.g.visible = shown(u, 'goths'); animateActor(m, wdt, beatF, dance); }
 
       // The Lada's lights.
       const cv = shown(u, 'car') ? react(u, 'car') : 0;

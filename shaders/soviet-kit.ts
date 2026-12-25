@@ -4,7 +4,9 @@
  */
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { hash } from './scene-kit';
+import { loadSceneGLB } from '../scene-loader';
 
 /*
  * Pieces shared by the Soviet post-punk scenes (Mikrorayon, Monument):
@@ -431,6 +433,76 @@ export function windowUniforms() {
     uFog: { value: new THREE.Color() }, uFogD: { value: 0.01 },
     uAudio: { value: null as THREE.Texture | null }, uAudioOn: { value: 0 },
   };
+}
+
+/* -------------------------------- Cast -------------------------------- */
+
+/**
+ * The six characters both scenes share (public/scenes/goths.glb, from
+ * tools/build-goths.py): Kryptane, Vexa, Shadow Wraith, Nocturne Hunter,
+ * Riffmaw, Kazvoren, each on a spine rig. Their three moves - Idle, and Sway
+ * and Nod added on top - are keyed once and play on any of them: the bone
+ * prefixes are stripped and only rotations kept (the root's bob aside).
+ */
+export type CastId = 'kryptane' | 'vexa' | 'shadow-wraith' | 'nocturne-hunter' | 'riffmaw' | 'kazvoren';
+export interface Actor { g: THREE.Group; mixer: THREE.AnimationMixer; idle: THREE.AnimationAction; sway: THREE.AnimationAction; nod: THREE.AnimationAction; off: number; calm: number }
+
+export async function loadCast() {
+  const root = await loadSceneGLB('scenes/goths.glb');
+  const strip = (n: string) => n.replace(/^[A-Za-z]{2}_/, '');
+  const clips: Record<string, THREE.AnimationClip> = {};
+  for (const c of ((root as any).animations || []) as THREE.AnimationClip[]) {
+    const tracks = c.tracks
+      .map((t) => { const k = t.clone(); k.name = strip(k.name); return k; })
+      .filter((t) => t.name.endsWith('.quaternion') || t.name === 'Root.position');
+    let clip = new THREE.AnimationClip(c.name, c.duration, tracks);
+    // Sway and Nod are moves added over the idle, measured from a still frame.
+    if (c.name === 'Sway') clip = THREE.AnimationUtils.makeClipAdditive(clip, 0, undefined, 24);
+    if (c.name === 'Nod') clip = THREE.AnimationUtils.makeClipAdditive(clip, 22, undefined, 24);
+    clips[c.name] = clip;
+  }
+  const src: Record<string, THREE.Object3D> = {};
+  for (const id of ['kryptane', 'vexa', 'shadow-wraith', 'nocturne-hunter', 'riffmaw', 'kazvoren']) {
+    const o = byName(root, `G:${id}`);
+    if (o) { o.removeFromParent(); src[id] = o; }
+  }
+  return {
+    /** A new copy of one of them, its own skeleton and moves. */
+    spawn(id: CastId, seed = 0): Actor | null {
+      const s = src[id];
+      if (!s || !clips.Idle) return null;
+      const o = cloneSkinned(s);
+      o.traverse((m: any) => {
+        if (m.isBone) m.name = strip(m.name);
+        if (m.isMesh) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; }
+      });
+      const g = new THREE.Group();
+      g.add(o);
+      const mixer = new THREE.AnimationMixer(g);
+      const idle = mixer.clipAction(clips.Idle);
+      const sway = mixer.clipAction(clips.Sway);
+      const nod = mixer.clipAction(clips.Nod);
+      sway.blendMode = nod.blendMode = THREE.AdditiveAnimationBlendMode;
+      for (const a of [idle, sway, nod]) a.play();
+      sway.timeScale = nod.timeScale = 0;
+      idle.time = hash(seed * 3.7) * clips.Idle.duration;
+      return { g, mixer, idle, sway, nod, off: (hash(seed * 1.3) - 0.5) * 0.2, calm: id === 'kazvoren' ? 0.4 : 1 };
+    },
+  };
+}
+
+/**
+ * One frame of an actor: always the idle; with `dance` the sway (a bar,
+ * on the beat) and the nod (every beat) laid over it.
+ */
+export function animateActor(a: Actor, dt: number, beat: number, dance: number) {
+  const d = Math.min(1.2, Math.max(0, dance));
+  const b = beat + a.off;
+  a.sway.setEffectiveWeight(d * a.calm);
+  a.nod.setEffectiveWeight(Math.min(1, d * 1.1));
+  a.sway.time = (((b % 4) + 4) % 4) / 4 * a.sway.getClip().duration;
+  a.nod.time = (((b % 2) + 2) % 2) / 2 * a.nod.getClip().duration;
+  a.mixer.update(dt);
 }
 
 /* ------------------------------- Goths -------------------------------- */

@@ -6,15 +6,16 @@
  * "Old Car - VAZ 2107" by Arkady Gribachev, CC-BY-4.0. Prepared by
  * tools/prep-soviet.mjs. The blocks, the bus stop, the kiosk, the garages, the
  * playground rocket and the heating mains are modelled and their occlusion
- * baked in Blender by tools/build-soviet.py; the goths are built here.
+ * baked in Blender by tools/build-soviet.py. The people are Atahan3D's
+ * characters (CC-BY-4.0), rigged by tools/build-goths.py.
  */
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { SceneRuntime, ShaderDef } from '../types';
 import { hash, imageHead, linColour, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
-  animateGoth, cinemaElements, clothes, dressHD, feedAudio, glowTexture, ground, loadSky, makeGoth, makeLada, makeLamp, makeSnow,
-  materialOf, sovietImage, takePart, weathered, windowUniforms, type Goth,
+  animateActor, cinemaElements, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeSnow,
+  materialOf, sovietImage, takePart, weathered, windowUniforms, type Actor, type CastId,
 } from './soviet-kit';
 import { Cinema, type CinemaLight } from './soviet-cinema';
 
@@ -49,7 +50,8 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 
-function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): SceneRuntime {
+async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
+  const cast = await loadCast();
   const scene = new THREE.Scene();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -64,7 +66,6 @@ function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): S
   // The Blender pieces: windows lit room by room, snow on the sills and canopies.
   const wu = windowUniforms();
   const hd = dressHD(root, wu, { snow: true });
-  const cl = clothes(root);
 
   // The ground: snow, a road along the front, the pavement of Soviet tiles.
   const field = new THREE.Mesh(ground(400, 400, 4, 2), snow);
@@ -179,22 +180,24 @@ function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): S
   // The heating mains, arched where the path crosses them.
   piece('Pipes', -26, -13);
 
-  // The goths: four round the fire, one at the bus stop, two by the car.
-  const goths: Goth[] = [];
-  const goth = (x: number, z: number, faceX: number, faceZ: number, opts: { umbrella?: boolean; smoke?: boolean } = {}) => {
-    const gg = makeGoth(goths.length + 1.7, glow, { ...opts, clothes: cl });
-    gg.g.position.set(x, 0, z);
-    gg.g.rotation.y = Math.atan2(faceX - x, faceZ - z);
-    scene.add(gg.g);
-    goths.push(gg);
+  // The people: four round the fire (Kazvoren squatting at it), Riffmaw
+  // with his bass at the bus stop, two by the car.
+  const goths: Actor[] = [];
+  const goth = (id: CastId, x: number, z: number, faceX: number, faceZ: number) => {
+    const a = cast.spawn(id, goths.length + 1.7);
+    if (!a) return;
+    a.g.position.set(x, 0, z);
+    a.g.rotation.y = Math.atan2(faceX - x, faceZ - z);
+    scene.add(a.g);
+    goths.push(a);
   };
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + 0.4;
-    goth(5 + Math.cos(a) * 1.15, -2 + Math.sin(a) * 1.15, 5, -2, { smoke: i === 1 });
-  }
-  goth(-7.2, 19.3, -6, 30, { smoke: true });
-  goth(12.5, 9.6, 14, 6, { umbrella: true });
-  goth(11.4, 10.4, 14, 6);
+  (['kazvoren', 'kryptane', 'nocturne-hunter', 'shadow-wraith'] as CastId[]).forEach((id, i) => {
+    const a = (i / 4) * Math.PI * 2 + 0.4, r = id === 'kazvoren' ? 1.45 : 1.25;
+    goth(id, 5 + Math.cos(a) * r, -2 + Math.sin(a) * r, 5, -2);
+  });
+  goth('riffmaw', -7.2, 19.3, -6, 30);
+  goth('vexa', 12.5, 9.6, 14, 6);
+  goth('kryptane', 11.3, 10.5, 14, 6);
 
   // The Lada, idling with its lights on.
   const lada = makeLada(root, glow, 0x2a3a52);
@@ -367,7 +370,7 @@ function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): S
 
       // The goths sway; dance is how much.
       const dance = shown(u, 'goths') ? react(u, 'goths') : 0;
-      for (const m of goths) { m.g.visible = shown(u, 'goths'); animateGoth(m, t, beatF, pulse, dance); }
+      for (const m of goths) { m.g.visible = shown(u, 'goths'); animateActor(m, wdt, beatF, dance); }
 
       // The Lada's lights, full beam on the hard kicks.
       const cv = shown(u, 'car') ? react(u, 'car') : 0;
