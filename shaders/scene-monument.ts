@@ -12,7 +12,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { SceneRuntime, ShaderDef } from '../types';
 import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
-  animateActor, cinemaElements, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeRain,
+  animateActor, cinemaElements, standHeight, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeRain,
   materialOf, sovietImage, takePart, weathered, windowUniforms, type Actor, type CastId,
 } from './soviet-kit';
 import { Cinema, Mirror, type CinemaLight } from './soviet-cinema';
@@ -231,7 +231,8 @@ async function setupMonument(root: THREE.Object3D, renderer: THREE.WebGLRenderer
   const goth = (id: CastId, x: number, z: number, fx: number, fz: number) => {
     const a = cast.spawn(id, goths.length * 1.9 + 0.7);
     if (!a) return;
-    a.g.position.set(x, 0, z);
+    // Standing on what is there: the ground, or the bus stop's platform.
+    a.g.position.set(x, standHeight(scene, x, z), z);
     a.g.rotation.y = Math.atan2(fx - x, fz - z);
     scene.add(a.g);
     goths.push(a);

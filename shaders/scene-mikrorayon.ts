@@ -14,7 +14,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { SceneRuntime, ShaderDef } from '../types';
 import { hash, imageHead, linColour, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
-  animateActor, cinemaElements, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeSnow,
+  animateActor, cinemaElements, standHeight, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeSnow,
   materialOf, sovietImage, takePart, weathered, windowUniforms, type Actor, type CastId,
 } from './soviet-kit';
 import { Cinema, type CinemaLight } from './soviet-cinema';
@@ -186,7 +186,8 @@ async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRender
   const goth = (id: CastId, x: number, z: number, faceX: number, faceZ: number) => {
     const a = cast.spawn(id, goths.length + 1.7);
     if (!a) return;
-    a.g.position.set(x, 0, z);
+    // Standing on what is there: the ground, or the bus stop's platform.
+    a.g.position.set(x, standHeight(scene, x, z), z);
     a.g.rotation.y = Math.atan2(faceX - x, faceZ - z);
     scene.add(a.g);
     goths.push(a);

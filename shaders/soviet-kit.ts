@@ -442,7 +442,8 @@ export function windowUniforms() {
  * tools/build-goths.py): Kryptane, Vexa, Shadow Wraith, Nocturne Hunter,
  * Riffmaw, Kazvoren, each on a spine rig. Their three moves - Idle, and Sway
  * and Nod added on top - are keyed once and play on any of them: the bone
- * prefixes are stripped and only rotations kept (the root's bob aside).
+ * prefixes are stripped and only rotations kept. The root never moves: the
+ * feet hang from it, so they stay where they stand.
  */
 export type CastId = 'kryptane' | 'vexa' | 'shadow-wraith' | 'nocturne-hunter' | 'riffmaw' | 'kazvoren';
 export interface Actor { g: THREE.Group; mixer: THREE.AnimationMixer; idle: THREE.AnimationAction; sway: THREE.AnimationAction; nod: THREE.AnimationAction; off: number; calm: number }
@@ -454,7 +455,7 @@ export async function loadCast() {
   for (const c of ((root as any).animations || []) as THREE.AnimationClip[]) {
     const tracks = c.tracks
       .map((t) => { const k = t.clone(); k.name = strip(k.name); return k; })
-      .filter((t) => t.name.endsWith('.quaternion') || t.name === 'Root.position');
+      .filter((t) => t.name.endsWith('.quaternion'));
     let clip = new THREE.AnimationClip(c.name, c.duration, tracks);
     // Sway and Nod are moves added over the idle, measured from a still frame.
     if (c.name === 'Sway') clip = THREE.AnimationUtils.makeClipAdditive(clip, 0, undefined, 24);
@@ -489,6 +490,33 @@ export async function loadCast() {
       return { g, mixer, idle, sway, nod, off: (hash(seed * 1.3) - 0.5) * 0.2, calm: id === 'kazvoren' ? 0.4 : 1 };
     },
   };
+}
+
+/**
+ * The height of whatever is under a point (the ground, a platform, a step),
+ * from a ray cast down at it: the highest of five, the soles' spread.
+ */
+export function standHeight(scene: THREE.Scene, x: number, z: number, exclude?: THREE.Object3D) {
+  scene.updateMatrixWorld(true);
+  const solids: THREE.Object3D[] = [];
+  scene.traverse((o: any) => {
+    if (!o.isMesh || o.isSprite || !o.visible) return;
+    const m = o.material as THREE.Material;
+    if (m && (m.transparent || (m as any).isShaderMaterial)) return;
+    let p: THREE.Object3D | null = o;
+    while (p) { if (p === exclude) return; p = p.parent; }
+    solids.push(o);
+  });
+  const ray = new THREE.Raycaster();
+  let top = 0;
+  for (const [dx, dz] of [[0, 0], [0.15, 0.12], [-0.15, 0.12], [0.15, -0.12], [-0.15, -0.12]]) {
+    // From knee height: floors, platforms and steps count; roofs do not.
+    ray.set(new THREE.Vector3(x + dx, 1, z + dz), new THREE.Vector3(0, -1, 0));
+    ray.far = 1.5;
+    const hit = ray.intersectObjects(solids, false)[0];
+    if (hit) top = Math.max(top, hit.point.y);
+  }
+  return top;
 }
 
 /**
