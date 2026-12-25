@@ -634,6 +634,8 @@ export class ShaderRitualApp extends LitElement {
     .settings-panel.controller {
       position: static; width: auto; transform: none; height: 100vh;
       border-left: none; box-sizing: border-box;
+      /* On a phone the panel scrolls up and down only, never sideways. */
+      overflow-x: hidden; max-width: 100vw;
     }
 
     .header-actions { display: flex; align-items: center; gap: 6px; }
@@ -674,6 +676,9 @@ export class ShaderRitualApp extends LitElement {
     .control-row {
       display: flex; align-items: center; justify-content: space-between;
       margin-bottom: 10px; font-size: 0.85rem; gap: 8px;
+      /* A row of buttons too long for a phone goes onto a second line
+         rather than pushing the panel wider than the screen. */
+      flex-wrap: wrap;
     }
     .control-row label { flex: 1; color: #bbb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
