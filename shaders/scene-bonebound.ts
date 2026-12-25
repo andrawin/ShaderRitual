@@ -35,7 +35,9 @@ import { Cinema, type CinemaLight } from './soviet-cinema';
 const VIEWS = ['Chase', 'Side', 'Front', 'Low', 'Crane', 'Epic'];
 const GRADES = ['Inferno', 'Ash', 'Mono'];
 const L = 480; // the loop, metres
-const STRIDE = 1.55; // metres per walk cycle (two steps) at normal speed
+// How fast a planted foot moves back in the walk, m/s at normal pace (measured
+// from the animation): the ground moves at this, so the feet do not skate.
+const STRIDE = 1.05;
 
 /* ------------------------------ Shaders ------------------------------- */
 
@@ -307,7 +309,7 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
   const walk = mixer && clip ? mixer.clipAction(clip) : null;
   walk?.play();
   let head: THREE.Object3D | null = null;
-  const feet: THREE.Object3D[] = [];
+  const feet: THREE.Object3D[] = [], toes: THREE.Object3D[] = [], soles: THREE.Object3D[] = [];
   if (rig) {
     rig.rotation.y = Math.PI; // he faces -z, the way the land comes from
     rig.traverse((o: any) => {
@@ -319,8 +321,23 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
       }
       if (o.isBone && /^Head$/.test(o.name)) head = o;
       if (o.isBone && /^Foot[._]?[LR]$/.test(o.name)) feet.push(o);
+      if (o.isBone && /^Toe[._]?[LR]$/.test(o.name)) toes.push(o);
     });
     scene.add(rig);
+    // The soles: a heel on each foot, a toe tip on each toe, placed at rest
+    // (model space, glTF axes: the feet point to +z) in their bones' frames.
+    // Each frame the lowest of them is set on the ground.
+    rig.updateMatrixWorld(true);
+    const mark = (bone: THREE.Object3D, x: number, y: number, z: number) => {
+      const m = new THREE.Object3D();
+      const w = rig.localToWorld(new THREE.Vector3(x, y, z));
+      bone.worldToLocal(w);
+      m.position.copy(w);
+      bone.add(m);
+      soles.push(m);
+    };
+    feet.forEach((f) => { const x = new THREE.Vector3(); f.getWorldPosition(x); rig.worldToLocal(x); mark(f, x.x, 0.012, x.z - 0.09); });
+    toes.forEach((t) => { const x = new THREE.Vector3(); t.getWorldPosition(x); rig.worldToLocal(x); mark(t, x.x, 0.012, x.z + 0.085); });
   }
   // His eyes: two coals in the sockets, and their light.
   const eyeMat = new THREE.SpriteMaterial({ map: glow, color: 0xff3a10, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
@@ -374,7 +391,8 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
     float ridge(vec2 p){ return pow(1.0 - abs(gn(p) * 2.0 - 1.0), 3.0); }
     float height(vec2 w){
       float side = smoothstep(4.0, 22.0, abs(w.x));
-      float hgt = gfbm(w * 0.05) * 4.0 * side + gfbm(w * 0.4) * 0.35 + side * side * 2.5;
+      // The path itself is flat (he walks on it); bumps start at its edge.
+      float hgt = gfbm(w * 0.05) * 4.0 * side + gfbm(w * 0.4) * 0.35 * smoothstep(3.5, 6.5, abs(w.x)) + side * side * 2.5;
       hgt += side * (ridge(w * 0.09) * 3.5 + ridge(w * 0.31 + 4.0) * 0.9);
       hgt -= channel(w.y) * 3.2 * (1.0 - smoothstep(30.0, 60.0, abs(w.x)));
       return hgt;
@@ -483,7 +501,13 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
     for (let i = 0; i < 4; i++) {
       const o = i ? valley.clone() : valley;
       scene.add(o);
-      valleys.push({ o, s: (i % 2) * 300, x: i < 2 ? -175 : 175, r: i * 1.7 });
+      const r = i * Math.PI / 2;
+      let x = i < 2 ? -175 : 175;
+      o.rotation.y = r; o.position.set(x, -4, 0); o.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(o);
+      if (x > 0 && b.min.x < 26) x += 26 - b.min.x;
+      if (x < 0 && b.max.x > -26) x -= b.max.x + 26;
+      valleys.push({ o, s: (i % 2) * 300, x, r });
     }
   }
 
@@ -497,11 +521,23 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
     (m.material as THREE.MeshStandardMaterial).color.multiply(tint);
     m.userData.hellish = true;
   });
-  const put = (o: THREE.Object3D | null, s: number, x: number, ry = 0, scale = 1, y = 0) => {
+  /**
+   * Place something on the loop. Unless gap is 0 (the gate, the bridges, the
+   * ribs, which he goes through or over), its footprint is pushed sideways
+   * until it keeps `gap` metres from the middle of the path.
+   */
+  const put = (o: THREE.Object3D | null, s: number, x: number, ry = 0, scale = 1, y = 0, gap = 4.8) => {
     if (!o) return null;
     o.rotation.y = ry;
     o.scale.multiplyScalar(scale);
     scene.add(o);
+    if (gap > 0) {
+      o.position.set(x, y, 0);
+      o.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(o);
+      if (x >= 0 && b.min.x < gap) x += gap - b.min.x;
+      else if (x < 0 && b.max.x > -gap) x -= b.max.x + gap;
+    }
     placed.push({ o, s, x, y });
     return o;
   };
@@ -513,7 +549,25 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
     o.scale.setScalar(height / Math.max(long ? Math.max(sz.x, sz.y, sz.z) : sz.y, 0.01));
     return o;
   };
-  put(sized('M:large_iron_gate', 9), 30, 0, 0);
+  // The gate stands open: each door turned on its outer hinge, away from him.
+  const gate = sized('M:large_iron_gate', 9);
+  if (gate) {
+    const swing = (name: string, hingeX: number, ang: number) => {
+      const d = byName(gate, name);
+      if (!d || !d.parent) return;
+      const pv = new THREE.Group();
+      pv.position.set(hingeX, 0, 0);
+      d.parent.add(pv);
+      d.position.x -= hingeX;
+      pv.add(d);
+      pv.rotation.y = ang;
+    };
+    swing('large_iron_gate_right_door', 1.43, -1.95);
+    swing('large_iron_gate_left_door', -1.43, 1.95);
+    const bolt = byName(gate, 'large_iron_gate_bolt');
+    if (bolt) bolt.visible = false;
+  }
+  put(gate, 30, 0, 0, 1, 0, 0);
   const arena = takePart(root, 'Arena', 1, false);
   put(arena, 110, -36, 0.4);
   arena?.traverse((o: any) => { if (o.isMesh) { const m = o.material as THREE.MeshStandardMaterial; m.emissive = new THREE.Color(1, 0.35, 0.08); m.emissiveMap = m.map; m.emissiveIntensity = 0.6; } });
@@ -522,7 +576,7 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
     const rock = materialOf(root, 'dark_rock', 0x6a5a52);
     rock.map?.repeat.set(3, 6); rock.normalMap?.repeat.set(3, 6); rock.roughnessMap?.repeat.set(3, 6);
     bridge.traverse((o: any) => { if (o.isMesh) { o.material = rock; o.castShadow = o.receiveShadow = true; } });
-    put(bridge, 180, 0); put(bridge.clone(), 380, 0);
+    put(bridge, 180, 0, 0, 1, 0, 0); put(bridge.clone(), 380, 0, 0, 1, 0, 0);
   }
   // The ribs: old bone, pitted and grimed, a bumpy surface from noise.
   const ribs = takePart(root, 'Ribcage', 1, false);
@@ -554,11 +608,11 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
     m.customProgramCacheKey = () => 'hell-bone';
     o.material = m;
   });
-  put(ribs, 262, 0);
+  put(ribs, 262, 0, 0, 1, 0, 0);
   for (const [name, s, x, h, r] of [['M:rock_face_01', 70, 28, 22, 2.2], ['M:namaqualand_cliff_02', 150, -30, 26, 0.3], ['M:rock_face_02', 222, 34, 20, -2.6], ['M:rock_face_01', 330, -32, 24, 1], ['M:namaqualand_cliff_02', 440, 30, 22, 3.6]] as const) {
     const src = byName(root, name) ? sized(name, h) : null;
     if (src) hellish(src, new THREE.Color(0.22, 0.15, 0.13));
-    put(src, s, x, r);
+    put(src, s, x, r, 1, 0, 7);
   }
   const rockSrc = ['M:moon_rock_01', 'M:moon_rock_03', 'M:moon_rock_05', 'M:boulder_01'].map((n) => { const o = sized(n, 1); if (o) hellish(o, new THREE.Color(0.14, 0.11, 0.1)); return o; });
   for (let i = 0; i < 46; i++) {
@@ -670,6 +724,7 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
   let cineOpts = { ao: 1, focus: 6, aperture: 0, lens: 0, shafts: 0, lights: shafts, clear: new THREE.Color() };
   const cF = new THREE.Color(), cLv = new THREE.Color(), cE = new THREE.Color(), cH = new THREE.Color();
   const look = new THREE.Vector3(), tmp = new THREE.Vector3(), camTarget = new THREE.Vector3(), camPos = new THREE.Vector3();
+  let support = 0; // what he stands on: 0, or up on a bridge's arch
   let lastWall = -1, dist = 0, lastBeat = -1, pulse = 0, eyeFlash = 0, volcanoT = 0, flash = 0, lastStep = 0, bufH = 512;
   const kickGate = makeGate(0.75, 0.05), bigGate = makeGate(0.8, 0.05), volGate = makeGate(0.65, 1.5), eyeGate = makeGate(0.8, 0.05);
   let kickRises = 0, bigRises = 0, eyeRises = 0, lastBoom = -9, lastMeteor = -9, lastVolBomb = 0;
@@ -694,6 +749,15 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
       mixer?.update(dt);
       const step = STRIDE * pace * dt;
       dist += step;
+      // Stand on what is under him: the flat path, or a bridge's arch.
+      support = 0;
+      if (rig) {
+        for (const b of [180, 380]) { const dz = wrap(b, dist); if (Math.abs(dz) < 8) support = Math.max(support, 0.92 * Math.cos((dz / 8) * Math.PI / 2)); }
+        rig.updateMatrixWorld(true);
+        let low = Infinity;
+        for (const m of soles) low = Math.min(low, m.getWorldPosition(tmp).y - rig.position.y);
+        if (low < Infinity) rig.position.y = support - low;
+      }
       // Footfalls: when a foot comes down, the ground cracks under it.
       const phase = walk ? (walk.time / (clip?.duration || 1)) % 1 : 0;
       const k = Math.floor(phase * 2);
@@ -841,6 +905,8 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
       else if (view === 4) { const a = t * 0.05 + orbit; camTarget.set(Math.sin(a) * 18 * dd, 9 + hgt * 4 + Math.sin(t * 0.07) * 3, Math.cos(a) * 18 * dd); look.set(0, 1.2, -4); }
       else if (view === 5) { camTarget.set(-14 * dd, 4 + hgt * 3, -26 * dd); look.set(0, 2.2, -4); }
       else { camTarget.set(0.9 + Math.sin(t * 0.13) * 0.4, 2.2 + hgt, 4.4 * dd); look.set(0, 1.4, -4); }
+      // The cameras ride up with him onto the bridges.
+      camTarget.y += support; look.y += support;
       camPos.lerp(camTarget, lastWall < 0 || camPos.lengthSq() === 0 ? 1 : Math.min(1, dt * 3));
       const sk = blasts.shake * (shown(u, 'shake') ? react(u, 'shake') : 0) * 0.35;
       camera.position.copy(camPos).add(tmp.set(Math.sin(now * 53) * sk, Math.sin(now * 61 + 1) * sk, 0));
@@ -885,6 +951,7 @@ function setupBonebound(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sc
   (runtime as any).scene = scene;
   (runtime as any).camera = camera;
   (runtime as any).seek = (d: number) => { dist = d; };
+  (runtime as any).walk = { mixer, action: walk, rig, soles };
   return runtime;
 }
 

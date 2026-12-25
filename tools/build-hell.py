@@ -211,7 +211,8 @@ body.parent = rig
 # its parent's (so an angle means the same thing whatever the parent did),
 # about the bone's head as moved by its parent. Angles in degrees:
 #   pitch  forward is positive (a leg swings forward, a knee bends back
-#          with a positive knee value, a toe comes up with a positive lift)
+#          with a positive knee value, a toe comes up with a positive lift);
+#          a foot's pitch is its angle to the ground (0 flat, + toe up)
 #   yaw    turning to the character's left
 #   roll   leaning to the character's right
 # The character faces -y; its left is +x.
@@ -275,7 +276,9 @@ def apply(P):
         if p is None:
             D = R; head = h + (loc or Vector())
         else:
-            D = R @ Dw[p]
+            # The feet are set in the world, not on the shin: a foot at pitch
+            # 0 lies flat on the ground whatever the leg above it is doing.
+            D = R if n.startswith('Foot') else R @ Dw[p]
             head = Hw[p] + Dw[p] @ (h - rest[p].to_translation())
         Dw[n], Hw[n] = D, head
         M = (D @ rest[n].to_3x3()).to_4x4(); M.translation = head
