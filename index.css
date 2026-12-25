@@ -6,3 +6,14 @@ html, body {
   overflow: hidden;
   background: #000;
 }
+
+/* The control panel as a phone app: clear of the notch and the home bar,
+   no rubber-banding, no double-tap zoom or tap flash. */
+html.sr-control body {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+html.sr-control * { touch-action: manipulation; }

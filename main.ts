@@ -1132,6 +1132,7 @@ export class ShaderRitualApp extends LitElement {
       this.refreshCameras();
       navigator.mediaDevices?.addEventListener?.('devicechange', this.refreshCameras);
     }
+    if (this.isController) this.keepAwake();
     if (this.isMain) {
       setInterval(this.runCycles, 40);
       (window as any).__srAdoptCapture = (stream: MediaStream, from: Window | null) =>
@@ -2653,6 +2654,26 @@ OSCdef(\\srDirt, { |msg, time|
   };
 
   /* --------------------------- Config ---------------------------- */
+
+  /* ------------------------ Phone: stay awake ------------------------ */
+
+  private wakeLock: any = null;
+
+  /**
+   * A phone running the panel through a set must not lock its screen. The
+   * Screen Wake Lock needs a tap to start and is dropped whenever the app is
+   * hidden, so ask on the first touch and again on every return. Where the
+   * browser has none, nothing happens.
+   */
+  private keepAwake() {
+    const ask = async () => {
+      const wl = (navigator as any).wakeLock;
+      if (!wl || document.visibilityState !== 'visible' || (this.wakeLock && !this.wakeLock.released)) return;
+      try { this.wakeLock = await wl.request('screen'); } catch (e) {}
+    };
+    window.addEventListener('pointerdown', ask, { passive: true });
+    document.addEventListener('visibilitychange', ask);
+  }
 
   /* ------------------------- Menu auto-cycle ------------------------ */
 

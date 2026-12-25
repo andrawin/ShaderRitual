@@ -294,6 +294,27 @@ npm run dev
 
 Then click the gear icon → **Ignite Audio** and play sound near your mic.
 
+## The control panel on a phone
+
+The panel installs on an iPhone (or any phone) as its own app, **SR Control**:
+full screen, its own icon, clear of the notch, no zooming, and the screen
+kept awake while you play.
+
+1. On the Mac: `npm run remote`. It builds the app and serves it, with the
+   relay, on port 8787; it prints the addresses it can be reached at, such as
+   `http://192.168.1.20:8787`. If macOS asks whether to accept incoming
+   connections for `node`, allow it.
+2. Open `http://localhost:8787` in Chrome on the Mac: that is the render
+   window (share or fullscreen it as usual).
+3. On the iPhone, on the same Wi-Fi, open the printed address with `?control`
+   on the end (for example `http://192.168.1.20:8787/?control`) in Safari,
+   then Share → **Add to Home Screen**. The panel's status bar reads
+   *Relay: connected* when it is talking to the render window.
+
+From then on, open SR Control from the Home Screen. If the Mac's address
+changes (another network), add the app again from the new address.
+`http://<address>:8787/health` on the phone checks the network path alone.
+
 ## Credits
 
 - **Overtime** uses "office is old abandoned FREE" by

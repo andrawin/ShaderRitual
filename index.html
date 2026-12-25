@@ -2,9 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Shader Ritual</title>
   <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/sr-180.png" />
+  <meta name="apple-mobile-web-app-title" content="Shader Ritual" />
+  <script>
+    // The control panel (?control) installs as its own app: "Add to Home
+    // Screen" on a phone gives SR Control, which opens straight to the panel,
+    // full screen, no zooming.
+    if (new URLSearchParams(location.search).has('control')) {
+      document.documentElement.classList.add('sr-control');
+      document.querySelector('link[rel="manifest"]').setAttribute('href', '/control.webmanifest');
+      document.querySelector('link[rel="apple-touch-icon"]').setAttribute('href', '/icons/sr-control-180.png');
+      document.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', 'SR Control');
+      document.querySelector('meta[name="viewport"]').setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover');
+    }
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#000000" />

@@ -37,6 +37,12 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
+  '.hdr': 'application/octet-stream',
+  '.exr': 'application/octet-stream',
   '.woff2': 'font/woff2',
 };
 
