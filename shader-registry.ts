@@ -82,6 +82,7 @@ import { substation } from './shaders/scene-substation';
 import { trassa } from './shaders/scene-trassa';
 import { mikrorayon } from './shaders/scene-mikrorayon';
 import { monument } from './shaders/scene-monument';
+import { bonebound } from './shaders/scene-bonebound';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -154,6 +155,7 @@ export const SHADERS: ShaderDef[] = [
   trassa,
   mikrorayon,
   monument,
+  bonebound,
 ];
 
 /** Fresh camera / motion rig defaults. */

@@ -387,6 +387,20 @@ Then click the gear icon → **Ignite Audio** and play sound near your mic.
   green and blue metal, worn concrete floor and painted concrete), fetched by
   `tools/fetch-polyhaven.py --soviet`. `tools/prep-soviet.mjs <work dir>` packs
   it all; the goths are built in `shaders/soviet-kit.ts`.
+- **Bonebound** walks
+  "[RUSTHOWL // The Bonebound Renegade](https://sketchfab.com/3d-models/rusthowl-the-bonebound-renegade-933907e14aae417bab6a01ae3e14d54f)"
+  by [Atahan3D](https://sketchfab.com/Atahan3D) through
+  "[Death Valley - Terrain](https://sketchfab.com/3d-models/death-valley-terrain-9f57bca156e14cff9e4e316a9ccc3e0d)"
+  by [artfromheath](https://sketchfab.com/artfromheath) and past
+  "[HELL ARENA](https://sketchfab.com/3d-models/hell-arena-9db7838c98ab4ae5a6a783dda03115eb)"
+  by [3DMAN](https://sketchfab.com/3dmanx888), all
+  [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/). The character is
+  rigged and its walk keyed, the terrain decimated and the ribcage and bridges
+  modelled by `tools/build-hell.py` (Blender); props and ground from
+  [Poly Haven](https://polyhaven.com) (CC0: a large iron gate, rock faces, a
+  cliff, moon rocks, a boulder, dead trunks, a caged light, a war hammer and a
+  mace; burned ground, cracked red ground and dark rock), packed by
+  `tools/prep-hell.mjs`.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);

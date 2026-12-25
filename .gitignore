@@ -36,3 +36,7 @@ tools/source/road-props.glb
 tools/source/post-apocalyptic-buildings.glb
 # Poly Haven downloads for tools/prep-soviet.mjs (cached; re-fetched on demand).
 tools/source/polyhaven/
+# Bonebound sources (tools/build-hell.py reads them; CC-BY, see README > Credits).
+tools/source/rusthowl.glb
+tools/source/hell-arena.glb
+tools/source/death-valley.glb
