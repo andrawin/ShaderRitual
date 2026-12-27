@@ -433,6 +433,15 @@ changes (another network), add the app again from the new address.
   cliff, moon rocks, a boulder, dead trunks, a caged light, a war hammer and a
   mace; burned ground, cracked red ground and dark rock), packed by
   `tools/prep-hell.mjs`.
+- **Tropis** (tropical Soviet: Jakarta, 2 a.m.): the bus terminal, the
+  minibuses, the food carts, the shophouses, the bus shelter, the
+  farmer-soldier monument, the stadium's ring roof and the coconut palms are
+  modelled and their occlusion baked in Blender by `tools/build-tropis.py`
+  (on the builders of `tools/build-soviet.py`), with Poly Haven props,
+  materials and sky (CC0: plants, monobloc chairs, crates, gas, rubbish, a
+  rat, power poles; asphalt, tiles, concrete, plaster, bark; Dresden Station
+  Night), packed by `tools/prep-soviet.mjs`. The people are Atahan3D's, as in
+  Mikrorayon. Signs are set in DejaVu Sans.
 - **Reaktor**'s control room and reactor hall are modelled and their
   occlusion baked in Blender by `tools/build-control.py`, with Poly Haven
   materials (CC0: painted plaster, Soviet floor tiles, painted concrete floor,

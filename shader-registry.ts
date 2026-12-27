@@ -84,6 +84,7 @@ import { mikrorayon } from './shaders/scene-mikrorayon';
 import { monument } from './shaders/scene-monument';
 import { bonebound } from './shaders/scene-bonebound';
 import { reaktor } from './shaders/scene-reaktor';
+import { tropis } from './shaders/scene-tropis';
 
 /** All registered shaders. Add new shaders here. */
 export const SHADERS: ShaderDef[] = [
@@ -158,6 +159,7 @@ export const SHADERS: ShaderDef[] = [
   monument,
   bonebound,
   reaktor,
+  tropis,
 ];
 
 /** Fresh camera / motion rig defaults. */

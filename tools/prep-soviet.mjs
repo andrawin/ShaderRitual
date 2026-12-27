@@ -2,7 +2,7 @@
  * Prepare the Mikrorayon and Monument scenes from Poly Haven (CC0) and the Lada.
  *
  *     npm i --no-save @gltf-transform/core@4 @gltf-transform/extensions@4 @gltf-transform/functions@4 meshoptimizer@0.22 sharp
- *     node tools/prep-soviet.mjs [<work dir>]
+ *     node tools/prep-soviet.mjs [<work dir>] [scene...]
  *
  * With <work dir>, also merges the architecture built by tools/build-soviet.py
  * (soviet-<scene>-raw.glb: the panel blocks, the bus stop, the monument...),
@@ -40,6 +40,16 @@ const SCENES = {
       'boombox', 'fire_hydrant', 'industrial_wall_lamp', FENCE],
     materials: ['concrete_slab_wall_02', 'asphalt_snow', 'snow_02', 'floor_tiles_09', 'concrete_wall_008', ...CLOTH],
     hdri: 'night_bridge',
+  },
+  // Tropis (tools/build-tropis.py; it models the palms): plants, the warung's chairs and
+  // crates, its gas and pots, street lamps, poles, the rubbish, a rat.
+  tropis: {
+    raw: 'tropis-raw.glb', car: false,
+    models: ['pachira_aquatica_01', 'fern_02', 'plastic_monobloc_chair_01',
+      'plastic_crate_01', 'small_lpg_tank', 'pot_enamel_01', 'vintage_oil_lamp', 'street_lamp_01', 'street_lamp_02', POLES, 'water_manhole_cover', 'trashbag',
+      'street_rat', 'WetFloorSign_01', 'metal_trash_can', 'wooden_crate_01'],
+    materials: ['asphalt_02', ['floor_tiles_09', '1k'], ['concrete_floor_worn_001', '1k']],
+    hdri: 'dresden_station_night',
   },
   monument: {
     models: ['marble_bust_01', 'concrete_road_barrier_02', 'metal_trash_can', 'industrial_wall_lamp', 'Barrel_01', 'boombox', POLES],
@@ -119,7 +129,10 @@ async function part(path, name, tex, groups, swatch) {
   return doc;
 }
 
+// Any names after the work dir: only those scenes.
+const ONLY = process.argv.slice(3);
 for (const [scene, spec] of Object.entries(SCENES)) {
+  if (ONLY.length && !ONLY.includes(scene)) continue;
   const parts = [];
   for (const m of spec.models) {
     const id = typeof m === 'string' ? m : m.id;
@@ -129,9 +142,10 @@ for (const [scene, spec] of Object.entries(SCENES)) {
     const [id, res] = Array.isArray(m) ? m : [m, '2k'];
     parts.push([await gltfOf(id, res), `T:${id}`, res === '1k' ? 1024 : 2048, null, true]);
   }
-  parts.push(['tools/source/old-car-vaz-2107.glb', 'Car', 1024, null, false]);
-  // The architecture, from tools/build-soviet.py, if its work dir is given.
-  const raw = WORK && `${WORK}/soviet-${scene}-raw.glb`;
+  if (ONLY.length && !ONLY.includes(scene)) continue;
+  if (spec.car !== false) parts.push(['tools/source/old-car-vaz-2107.glb', 'Car', 1024, null, false]);
+  // The architecture, from tools/build-soviet.py (or the scene's own build), if its work dir is given.
+  const raw = WORK && `${WORK}/${spec.raw ?? `soviet-${scene}-raw.glb`}`;
   if (raw && existsSync(raw)) parts.push([raw, null, 1024, null, false]);
   else if (WORK) throw new Error(`no ${raw}: run tools/build-soviet.py first`);
   let out = null;
