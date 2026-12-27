@@ -939,10 +939,11 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const cinema = new Cinema(scene, camera);
   cinema.collectGlows();
   const shafts: CinemaLight[] = [0, 1, 2, 3].map(() => ({ pos: new THREE.Vector3(), color: new THREE.Color(), k: 0 }));
-  let cineOpts = { ao: 1, focus: 20, aperture: 0, lens: 0, shafts: 0, lights: shafts, clear: new THREE.Color(), comic: { ink: 1, action: 0, seed: 0 } };
+  let cineOpts = { ao: 1, focus: 20, aperture: 0, lens: 0, shafts: 0, lights: shafts, clear: new THREE.Color(), comic: { ink: 1, action: 0, seed: 0, hatch: 0 } };
   const tmpV = new THREE.Vector3(), look = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   const c = () => new THREE.Color();
   const col = { neon: c(), tubes: c(), signs: c(), buses: c(), carts: c(), lamps: c(), tugu: c(), stadium: c(), lightning: c(), ticker: c(), haze: c() };
+  let lastTick = -1, lastStepAt = 0, heldT = 0, heldNow = 0, heldBeat = 0;
   let lastWall = -1, pulse = 0, lastBeat = -1, kick = 0, neonFlash = 0, flash = 0, strikeAt = -10, beam = 0, puff = 0, chase = 0, tickOff = 0;
   const kickGate = makeGate(0.75, 0.05), neonGate = makeGate(0.8, 0.06), stormGate = makeGate(0.75, 0.05), floodGate = makeGate(0.65, 1.5), headGate = makeGate(0.85, 0.08);
   let kickRises = 0, neonRises = 0, stormRises = 0, headRises = 0;
@@ -950,11 +951,20 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
 
   const runtime: SceneRuntime = {
     update(u) {
-      const t = u.iTime.value as number;
+      const tRaw = u.iTime.value as number;
       const now = performance.now() / 1000;
       const wdt = lastWall < 0 ? 0 : Math.min(0.1, now - lastWall);
       lastWall = now;
       const beatF = u.iBeat.value as number;
+      // On twos: the motion - camera, people, rain, steam, moths, cloth, the
+      // board - moves only so many times a second, as drawn animation does;
+      // the flashes and the hits stay on every frame, on the beat.
+      const fps = shown(u, 'twos') ? 8 + react(u, 'twos') * 8 : 0;
+      const tick = fps ? Math.floor(now * fps) : -1;
+      const stepNew = !fps || tick !== lastTick;
+      let stepDt = wdt;
+      if (stepNew) { lastTick = tick; stepDt = fps ? Math.min(0.25, now - lastStepAt) : wdt; lastStepAt = now; heldT = tRaw; heldNow = now; heldBeat = beatF; }
+      const t = heldT, nowS = heldNow;
       if (Math.floor(beatF) !== lastBeat) { lastBeat = Math.floor(beatF); pulse = 1; }
       pulse *= Math.exp(-wdt * 6);
       for (const [k, v] of Object.entries(col)) linColour(u[`${k}_color`].value, v);
@@ -1022,7 +1032,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       for (const m of cartBulbs) { m.emissive.copy(col.carts); m.emissiveIntensity = shown(u, 'carts') ? (2.5 + Math.min(1, cv) * 1.5) * (0.85 + 0.15 * Math.sin(now * 13)) * (1 + kick * 0.5) : 0; }
       // The Avanzas' hazards, on the beat.
       for (const m of hazards) { m.emissive.setRGB(1, 0.45, 0.05); m.emissiveIntensity = (beatF % 1) < 0.5 ? 2.5 : 0; }
-      steam.uTime.value = now;
+      steam.uTime.value = nowS;
       steam.uColor.value.copy(col.carts).lerp(new THREE.Color(1, 1, 1), 0.6);
       steam.uLevel.value = shown(u, 'carts') ? 0.5 + Math.min(1, cv) * 0.5 + puff : 0;
 
@@ -1038,7 +1048,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         (l.cone.material as THREE.MeshBasicMaterial).opacity = lv * on * (0.012 + rv * 0.012);
       });
       const mv = shown(u, 'moths') ? react(u, 'moths') : 0;
-      moths.uTime.value = now;
+      moths.uTime.value = nowS;
       moths.uSpeed.value = 0.8 + mv * 2.5;
       moths.uColor.value.copy(col.lamps).lerp(new THREE.Color(1, 1, 1), 0.5);
       moths.uLevel.value = shown(u, 'moths') ? Math.min(1.5, 0.4 + mv) * lv : 0;
@@ -1076,25 +1086,26 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       bolts.group.visible = now - strikeAt < 0.45;
 
       // Rain on the asphalt.
-      rain.uniforms.uTime.value = now;
+      rain.uniforms.uTime.value = nowS;
       rain.uniforms.uCenter.value.copy(camera.position);
       rain.uniforms.uVel.value.set(-1.5, -20, 0.8);
       rain.uniforms.uColor.value.copy(col.lamps).lerp(new THREE.Color(0.8, 0.8, 0.85), 0.5).multiplyScalar(0.3);
       rain.uniforms.uAmount.value = Math.min(1.5, rv);
       rain.lines.visible = rv > 0.02;
-      wetUni.uT.value = now;
+      wetUni.uT.value = nowS;
       wetUni.uWet.value = Math.min(1, 0.55 + rv * 0.6);
       wetUni.uRipple.value = Math.min(1.5, rv);
 
       // The LED board, scrolling with the tempo.
       const kk = shown(u, 'ticker') ? react(u, 'ticker') : 0;
       tickOff += wdt * (14 + kk * 30);
-      tickerUni.uOff.value = tickOff % tk.w;
+      if (stepNew) tickerUni.uOff.value = Math.floor(tickOff) % tk.w;
       tickerUni.uColor.value.copy(col.ticker);
       tickerUni.uLevel.value = shown(u, 'ticker') ? 0.6 + Math.min(1, kk) * 0.5 + pulse * 0.2 : 0.02;
 
       // The spanduk billows.
-      {
+      if (stepNew) {
+        const now = nowS;
         const pa = banGeo.attributes.position.array as Float32Array;
         for (let i = 0; i < pa.length; i += 3) {
           const x = banRest[i], y = banRest[i + 1];
@@ -1107,8 +1118,8 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
 
       // The people sway and nod; the rat runs off on the kick.
       const dance = shown(u, 'crowd') ? react(u, 'crowd') : 0;
-      for (const m of crowd) { m.g.visible = shown(u, 'crowd'); animateActor(m, wdt, beatF, dance); }
-      if (rat) rat.position.x = 2.4 + ((now * 0.6) % 30) - (((now * 0.6) % 30) > 15 ? 30 : 0);
+      for (const m of crowd) { m.g.visible = shown(u, 'crowd'); if (stepNew) animateActor(m, stepDt, fps ? heldBeat : beatF, dance); }
+      if (rat) rat.position.x = 2.4 + ((nowS * 0.6) % 30) - (((nowS * 0.6) % 30) > 15 ? 30 : 0);
 
       // The city: its windows, a few changing on the beat; the red lights on the roofs.
       const kyv = shown(u, 'city') ? react(u, 'city') : 0;
@@ -1122,7 +1133,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       // The air: heavy, warm; the sky low and orange.
       fog.color.copy(col.haze);
       fog.density = shown(u, 'haze') ? 0.003 + react(u, 'haze') * 0.012 + rv * 0.002 : 0.0015;
-      skyUni.uTime.value = now;
+      skyUni.uTime.value = nowS;
       skyUni.uTop.value.copy(col.haze).multiplyScalar(0.35);
       skyUni.uGlow.value.copy(col.haze).multiplyScalar(1.4).add(new THREE.Color().copy(col.lamps).multiplyScalar(0.04));
       skyUni.uFlash.value.copy(col.lightning).multiplyScalar(fl * 1.2);
@@ -1211,7 +1222,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         focus: camera.position.distanceTo(look),
         aperture: shown(u, 'focus') ? react(u, 'focus') : 0,
         lens: lens * 0.6, shafts: lens * 0.6, lights: shafts, clear: (scene.background as THREE.Color).clone(),
-        comic: { ink: shown(u, 'ink') ? 0.7 + react(u, 'ink') * 1.4 : 0.01, action: shown(u, 'sfx') ? action : 0, seed: actionSeed },
+        comic: { hatch: shown(u, 'hatch') ? react(u, 'hatch') : 0, ink: shown(u, 'ink') ? 0.7 + react(u, 'ink') * 1.4 : 0.01, action: shown(u, 'sfx') ? action : 0, seed: actionSeed },
       };
     },
     render(r, rt) {
@@ -1269,6 +1280,8 @@ export const tropis: ShaderDef = {
     { id: 'city', name: 'City', description: 'Jakarta\'s towers all round, far off: how many windows are lit; a few change on every beat, and the red lights on the roofs blink with it.', defaultBand: 'low', defaultAmount: 0.3, defaultLevel: 0.4, canHide: true, defaultVisible: true },
     { id: 'haze', name: 'Humidity', description: 'The heavy air: its colour and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.35, canHide: true, defaultVisible: true, defaultColor: '#1a120a' },
     ...cinemaElements(),
+    { id: 'twos', name: 'On Twos', description: 'Drawn animation\'s stepped motion: the camera, the people, the rain and the rest move only 8 to 16 times a second (12 in the middle), the hits still on every frame. Hide it for smooth motion.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
+    { id: 'hatch', name: 'Hatching', description: 'Ink hatching across the shadows of what is near, cross-hatched in the darkest.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'ink', name: 'Ink', description: 'How heavy the comic\'s ink lines are.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'sfx', name: 'Sound Words', description: 'DUAR! JEDER! DOR! BRAK! CETAR! DUG! - a sound word bursts onto the page on the hard kicks, with action lines.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true },
     { id: 'grain', name: 'Grain', description: 'Film grain.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.5, canHide: true, defaultVisible: true },

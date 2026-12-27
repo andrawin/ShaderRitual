@@ -41,6 +41,7 @@ uniform float uComic;
 uniform float uInk;
 uniform float uAction;
 uniform float uSeed;
+uniform float uHatch;
 varying vec2 vUv;
 float viewZ(vec2 uv){
   float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
@@ -69,6 +70,19 @@ void main(){
     float mis = clamp(abs(z - uFocus) / max(z, 0.1), 0.0, 1.0) * 3.5 * max(1.0, uRes.y / 640.0);
     vec2 mo = vec2(1.0, 0.35) * mis / uRes;
     c = vec3(texture2D(tColor, uv + mo).r, c.g, texture2D(tColor, uv - mo).b);
+    if (uHatch > 0.0 && z < uFar * 0.5) {
+      // Hatching in the shadows of near things, cross-hatched in the darkest;
+      // the strokes wobble a little, as a pen's do.
+      float Lh = dot(c, vec3(0.3, 0.59, 0.11));
+      float sp = max(5.0, uRes.y / 150.0);
+      vec2 f = gl_FragCoord.xy + vec2(sin(gl_FragCoord.y * 0.045), sin(gl_FragCoord.x * 0.037)) * 1.6;
+      float d1 = abs(fract((f.x * 0.8 + f.y) / sp) - 0.5);
+      float d2 = abs(fract((f.x * 0.8 - f.y) / sp) - 0.5);
+      float near = 1.0 - smoothstep(40.0, 140.0, z);
+      float k1 = (1.0 - smoothstep(0.012, 0.012 + 0.09 * uHatch, Lh)) * near;
+      float k2 = (1.0 - smoothstep(0.004, 0.004 + 0.03 * uHatch, Lh)) * near;
+      ink += step(0.08, k1) * step(d1, 0.05 + 0.12 * k1) + step(0.08, k2) * step(d2, 0.04 + 0.1 * k2);
+    }
     if (uAction > 0.0) {
       vec2 q = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
       float a = atan(q.y, q.x) / 6.28318 * 140.0;
@@ -157,7 +171,7 @@ export class Cinema {
         uLightPos: { value: [0, 1, 2, 3].map(() => new THREE.Vector2()) },
         uLightCol: { value: [0, 1, 2, 3].map(() => new THREE.Color()) },
         uLightK: { value: [0, 0, 0, 0] },
-        uComic: { value: 0 }, uInk: { value: 1 }, uAction: { value: 0 }, uSeed: { value: 0 },
+        uComic: { value: 0 }, uInk: { value: 1 }, uAction: { value: 0 }, uSeed: { value: 0 }, uHatch: { value: 0 },
       },
     });
     this.quad = new FullScreenQuad(this.fx);
@@ -187,7 +201,7 @@ export class Cinema {
   render(r: THREE.WebGLRenderer, out: THREE.WebGLRenderTarget, opts: {
     ao: number; focus: number; aperture: number; lens: number; shafts: number; lights: CinemaLight[]; clear: THREE.Color;
     /** Comic ink (Tropis): line width in pixels at 640 lines, and the kick's action lines 0..1 with their seed. */
-    comic?: { ink: number; action: number; seed: number };
+    comic?: { ink: number; action: number; seed: number; hatch?: number };
   }) {
     r.setRenderTarget(this.beauty);
     r.setClearColor(opts.clear, 1);
@@ -215,7 +229,7 @@ export class Cinema {
     u.uLens.value = opts.lens;
     u.uShafts.value = opts.shafts;
     u.uComic.value = opts.comic ? 1 : 0;
-    if (opts.comic) { u.uInk.value = opts.comic.ink; u.uAction.value = opts.comic.action; u.uSeed.value = opts.comic.seed; }
+    if (opts.comic) { u.uInk.value = opts.comic.ink; u.uAction.value = opts.comic.action; u.uSeed.value = opts.comic.seed; u.uHatch.value = opts.comic.hatch ?? 0; }
     for (let i = 0; i < 4; i++) {
       const L = opts.lights[i];
       if (!L || L.k <= 0) { u.uLightK.value[i] = 0; continue; }
