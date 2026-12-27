@@ -433,6 +433,11 @@ changes (another network), add the app again from the new address.
   cliff, moon rocks, a boulder, dead trunks, a caged light, a war hammer and a
   mace; burned ground, cracked red ground and dark rock), packed by
   `tools/prep-hell.mjs`.
+- **Reaktor**'s control room and reactor hall are modelled and their
+  occlusion baked in Blender by `tools/build-control.py`, with Poly Haven
+  materials (CC0: painted plaster, Soviet floor tiles, painted concrete floor,
+  concrete), packed by `tools/prep-control.mjs`. The annunciators' labels are
+  set in DejaVu Sans.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);
