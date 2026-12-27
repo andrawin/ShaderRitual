@@ -62,11 +62,13 @@ void main(){
     float zd = viewZ(uv - vec2(0.0, px.y)), zu = viewZ(uv + vec2(0.0, px.y));
     float sil = max(max(abs(zl - z), abs(zr - z)), max(abs(zu - z), abs(zd - z))) / max(min(min(zl, zr), min(zu, min(zd, z))), 0.1);
     float crease = (abs(zl + zr - 2.0 * z) + abs(zu + zd - 2.0 * z)) / max(z, 0.1);
-    float ink = step(0.09, sil) + step(0.012, crease) * (1.0 - smoothstep(40.0, 120.0, z));
-    float L = log(dot(c, vec3(0.3, 0.59, 0.11)) + 0.02);
-    float Lx = log(dot(texture2D(tColor, uv + vec2(px.x, 0.0)).rgb, vec3(0.3, 0.59, 0.11)) + 0.02);
-    float Ly = log(dot(texture2D(tColor, uv + vec2(0.0, px.y)).rgb, vec3(0.3, 0.59, 0.11)) + 0.02);
-    ink += step(1.1, max(abs(Lx - L), abs(Ly - L))) * (1.0 - smoothstep(25.0, 60.0, z));
+    // Selective, as in a Spider-Verse frame: silhouettes, and creases only on what is close.
+    float ink = step(0.12, sil) + step(0.02, crease) * (1.0 - smoothstep(6.0, 14.0, z));
+    // Out of focus is out of register, not blurred: the red and the blue
+    // plates slip apart, more the further from the focus.
+    float mis = clamp(abs(z - uFocus) / max(z, 0.1), 0.0, 1.0) * 3.5 * max(1.0, uRes.y / 640.0);
+    vec2 mo = vec2(1.0, 0.35) * mis / uRes;
+    c = vec3(texture2D(tColor, uv + mo).r, c.g, texture2D(tColor, uv - mo).b);
     if (uAction > 0.0) {
       vec2 q = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
       float a = atan(q.y, q.x) / 6.28318 * 140.0;

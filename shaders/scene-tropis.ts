@@ -77,7 +77,8 @@ void main(){
     float shade = 1.0 - smoothstep(0.06, 0.42, l);
     float dotR = 0.5 * sqrt(shade);
     float dots = smoothstep(dotR + 0.05, dotR - 0.05, r) * step(0.05, shade);
-    c = mix(c, c * 0.35 + inkC * 0.4, dots * 0.8);
+    // The dots printed in a cool tint of the colour under them, not black.
+    c = mix(c, c * vec3(0.5, 0.36, 0.72) + vec3(0.02, 0.0, 0.05), dots * 0.75);
     // Bright and flat: lighter dots of the colour itself (Ben-Day), on the paper.
     float hi = smoothstep(0.6, 0.85, l) * (1.0 - smoothstep(0.92, 1.0, l));
     float bd = smoothstep(0.32, 0.26, length(fract(P / (cell * 0.8)) - 0.5));
