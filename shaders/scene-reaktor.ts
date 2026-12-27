@@ -13,7 +13,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { loadSceneGLB } from '../scene-loader';
 import type { SceneRuntime, ShaderDef } from '../types';
-import { hash, imageHead, linColour, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
+import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import { byName, cinemaElements, feedAudio, glowTexture, sovietImage, weathered } from './soviet-kit';
 import { Cinema, type CinemaLight } from './soviet-cinema';
 
@@ -28,7 +28,8 @@ import { Cinema, type CinemaLight } from './soviet-cinema';
  * below. Three consoles face it in an arc, each with its CRT, the middle
  * one with АЗ-5 under its guard. Fluorescent panels in the ceiling; red
  * beacons; through the window on the left the reactor hall, the top of the
- * reactor glowing blue between its caps.
+ * reactor glowing blue between its caps, and above it, held in three turning
+ * rings, a ball of fusion plasma.
  *
  * The core map is the spectrum, low in the middle, high at the rim; the kick
  * sends a ring out across it, and the beacons and the alarms with it. The
@@ -38,8 +39,108 @@ import { Cinema, type CinemaLight } from './soviet-cinema';
  * the lights to emergency, the beacons turning fast.
  */
 
-const VIEWS = ['Desk', 'Core', 'Walk', 'Overseer', 'Hall', 'Drift'];
+const VIEWS = ['Desk', 'Core', 'Walk', 'Overseer', 'Hall', 'Drift', 'Fusion'];
 const GRADES = ['Colour', 'Cold', 'Noir'];
+
+/* ----------------------------- Fusion core ----------------------------- */
+
+const plasmaVertex = /* glsl */ `
+uniform float uTime;
+uniform float uBoil;
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vW;
+float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+void main(){
+  vP = position;
+  // The surface boils: pushed out and in by noise moving through it.
+  float b = n3(position * 2.2 + vec3(0.0, uTime * 0.9, uTime * 0.4)) * 0.6 + n3(position * 5.0 - uTime * 1.3) * 0.4;
+  vec3 p = position * (1.0 + (b - 0.5) * uBoil);
+  vN = normalize(normalMatrix * normal);
+  vec4 w = modelMatrix * vec4(p, 1.0);
+  vW = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const plasmaFragment = /* glsl */ `
+uniform float uTime;
+uniform float uSwirl;
+uniform float uLevel;
+uniform float uFlash;
+uniform vec3 uColor;
+uniform vec3 uHot;
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vW;
+float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n3(p); p = p * 2.03 + 1.7; a *= 0.5; } return s; }
+void main(){
+  // Turned about the vertical axis as it swirls, so the filaments wind round.
+  float a = uSwirl + vP.y * 1.4;
+  vec3 q = vec3(vP.x * cos(a) - vP.z * sin(a), vP.y, vP.x * sin(a) + vP.z * cos(a));
+  float f = fbm(q * 2.4 + vec3(0.0, -uTime * 0.6, 0.0));
+  // Filaments: where the noise crosses its middle, thin and bright.
+  float veins = pow(1.0 - abs(f - 0.5) * 2.0, 10.0);
+  vec3 V = normalize(cameraPosition - vW);
+  float facing = abs(dot(normalize(vN), normalize((viewMatrix * vec4(V, 0.0)).xyz)));
+  float rim = pow(1.0 - facing, 2.5);
+  float core = pow(facing, 4.0);
+  vec3 c = uColor * (rim * 1.1 + veins * 1.8 + f * 0.25) + uHot * core * 1.1 * (0.4 + veins);
+  c *= uLevel * (1.0 + uFlash * 2.0);
+  gl_FragColor = vec4(c, 1.0);
+}`;
+const streamVertex = /* glsl */ `
+attribute vec4 aField; // toroidal angle, poloidal angle, minor radius, speed
+uniform float uTime;
+uniform float uSwirl;
+uniform float uMajor;
+uniform float uPx;
+uniform float uSize;
+varying float vK;
+void main(){
+  // Each mote runs along a field line of a torus round the core: round the
+  // long way and the short way at once, a helix.
+  float u = aField.x + uSwirl * aField.w;
+  float v = aField.y + uSwirl * aField.w * 3.3;
+  float rr = uMajor + aField.z * cos(v);
+  vec3 p = vec3(rr * cos(u), aField.z * sin(v), rr * sin(u));
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  vK = fract(aField.x * 13.7 + aField.y * 7.1);
+  gl_PointSize = uSize * (0.5 + vK) * uPx / -mv.z;
+  gl_Position = projectionMatrix * mv;
+}`;
+const streamFragment = /* glsl */ `
+uniform vec3 uColor;
+uniform float uLevel;
+uniform float uTime;
+uniform float uSpark;
+varying float vK;
+void main(){
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  float tw = 0.6 + 0.4 * sin(uTime * (5.0 + vK * 20.0) + vK * 40.0);
+  float a = smoothstep(1.0, 0.0, d) * uLevel * (tw + uSpark * step(0.7, vK) * 2.0);
+  gl_FragColor = vec4(uColor * a * 1.6, a);
+}`;
+const shellFragment = /* glsl */ `
+uniform vec3 uColor;
+uniform float uAge;
+varying vec3 vN;
+varying vec3 vW;
+void main(){
+  vec3 V = normalize(cameraPosition - vW);
+  float rim = pow(1.0 - abs(dot(normalize(vN), V)), 3.0);
+  float a = rim * (1.0 - uAge) * (1.0 - uAge);
+  gl_FragColor = vec4(uColor * a * 3.0, a);
+}`;
+const shellVertex = /* glsl */ `
+varying vec3 vN;
+varying vec3 vW;
+void main(){ vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 
 /* -------------------------- The board's displays ----------------------- */
 
@@ -332,6 +433,70 @@ async function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer)
   blueSpill.position.set(-11.5, 2, -0.5);
   blueSpill.target.position.set(-2, 0.6, -0.5);
   scene.add(blueSpill, blueSpill.target);
+  // ---- The fusion core over the reactor: plasma held in three turning
+  // rings, streams of it along the field lines, arcs to the rings.
+  const CORE = new THREE.Vector3(-25, 3.4, -1);
+  const fusion = new THREE.Group();
+  fusion.position.copy(CORE);
+  scene.add(fusion);
+  const plasmaUni = { uTime: { value: 0 }, uBoil: { value: 0.12 }, uSwirl: { value: 0 }, uLevel: { value: 1 }, uFlash: { value: 0 }, uColor: { value: new THREE.Color() }, uHot: { value: new THREE.Color(1, 0.96, 0.92) } };
+  const plasma = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 6), new THREE.ShaderMaterial({ uniforms: plasmaUni, vertexShader: plasmaVertex, fragmentShader: plasmaFragment, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  fusion.add(plasma);
+  const glowTex = glowTexture();
+  const corona = [7, 15].map((sz, i) => { const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: i ? 0.14 : 0.28 })); g.scale.setScalar(sz); fusion.add(g); return g; });
+  const ringMat = new THREE.MeshStandardMaterial({ color: 0x3a3e44, roughness: 0.28, metalness: 0.9, emissive: 0x000000 });
+  const rings = [3.0, 3.5, 4.0].map((r, i) => {
+    const g = new THREE.Group();
+    const torus = new THREE.Mesh(new THREE.TorusGeometry(r, 0.1 + i * 0.02, 12, 128), ringMat);
+    // Coils round each ring: blocks every so often, as on a real magnet.
+    const coils = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.34, 0.22), new THREE.MeshStandardMaterial({ color: 0x8a5a2a, roughness: 0.35, metalness: 0.8 }), 16);
+    const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion();
+    for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; qq.setFromAxisAngle(new THREE.Vector3(0, 0, 1), a); coils.setMatrixAt(k, m4.compose(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0), qq, new THREE.Vector3(1, 1, 1))); }
+    torus.castShadow = coils.castShadow = true;
+    g.add(torus, coils);
+    g.rotation.set(i === 1 ? Math.PI / 2 : 0.3 * i, i === 2 ? Math.PI / 2 : 0, 0);
+    fusion.add(g);
+    return { g, spin: 0, axis: new THREE.Vector3(...([[0, 0, 1], [0, 0, 1], [0, 0, 1]][i] as [number, number, number])), r };
+  });
+  // The outer ring stands on four legs to the reactor top.
+  const legMat = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.4, metalness: 0.85 });
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+    const top = new THREE.Vector3(Math.cos(a) * 4.6, -1.0, Math.sin(a) * 4.6), foot = new THREE.Vector3(Math.cos(a) * 6.5, -5.3, Math.sin(a) * 6.5);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, top.distanceTo(foot), 10), legMat);
+    leg.position.copy(top).add(foot).multiplyScalar(0.5);
+    leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), foot.clone().sub(top).normalize());
+    leg.castShadow = true;
+    fusion.add(leg);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.2, 8), legMat);
+    arm.position.set(Math.cos(a) * 4.3, -0.6, Math.sin(a) * 4.3);
+    arm.lookAt(fusion.position); arm.rotateX(Math.PI / 2);
+    fusion.add(arm);
+  }
+  // Streams along the field lines.
+  const NS = 2400, field = new Float32Array(NS * 4);
+  for (let i = 0; i < NS; i++) field.set([Math.random() * Math.PI * 2, Math.random() * Math.PI * 2, 0.35 + Math.random() * 0.9, 0.6 + Math.random() * 0.8], i * 4);
+  const sgeo = new THREE.BufferGeometry();
+  sgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(NS * 3), 3));
+  sgeo.setAttribute('aField', new THREE.BufferAttribute(field, 4));
+  const streamUni = { uTime: { value: 0 }, uSwirl: { value: 0 }, uMajor: { value: 2.1 }, uPx: { value: 500 }, uSize: { value: 0.07 }, uColor: { value: new THREE.Color() }, uLevel: { value: 1 }, uSpark: { value: 0 } };
+  const streams = new THREE.Points(sgeo, new THREE.ShaderMaterial({ uniforms: streamUni, vertexShader: streamVertex, fragmentShader: streamFragment, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  streams.frustumCulled = false;
+  fusion.add(streams);
+  // A shockwave shell on the kick, and arcs to the rings.
+  const shellUni = { uColor: { value: new THREE.Color() }, uAge: { value: 1 } };
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ uniforms: shellUni, vertexShader: shellVertex, fragmentShader: shellFragment, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  shell.visible = false;
+  fusion.add(shell);
+  const ARCS = 5, SEG = 18;
+  const arcs = makeBeams(ARCS * SEG, 0.02, 0.09);
+  scene.add(arcs.group);
+  const arcPts = Array.from({ length: SEG + 1 }, () => new THREE.Vector3());
+  const arcEnds = Array.from({ length: ARCS }, () => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), seed: 0 }));
+  let arcAt = -9, shellAt = -9, swirl = 0, wasScram = 0, reignite = 0, arcRise = 0;
+  const fusionLight = blue;
+  fusionLight.position.copy(CORE);
+
   const az5 = std.get('AZ5') ?? [];
   const beaconMats = std.get('Beacon') ?? [];
 
@@ -472,10 +637,64 @@ async function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer)
       });
       for (const m of beaconMats) { m.emissive.copy(cB); m.emissiveIntensity = 0.3 + Math.max(bv * 0.6, scram) * 2.5; }
       for (const m of az5) { m.emissive.copy(cAl); m.emissiveIntensity = 0.6 + scram * 3 + flash * 0.5; }
-      // The reactor's blue.
+      // The fusion core: the low end swells it, the mids spin the rings, the
+      // hats spark the streams, the kick throws arcs and a shockwave; it
+      // flares on the surge, dies to an ember on the trip and reignites.
+      const fv = lvl('fusion');
+      const fc = new THREE.Color(); linColour(u.fusion_color.value, fc);
+      const low = base.uBands.value.x, midB = base.uBands.value.y, highB = base.uBands.value.z;
+      if (wasScram > 0.5 && scram < 0.5) reignite = 1;
+      wasScram = scram;
+      reignite *= Math.exp(-dt * 2);
+      const life = (1 - scram * 0.88) * (0.75 + surge * 0.6);
+      swirl += dt * (0.6 + midB * 1.6 + surge) * (1 - scram * 0.9);
+      plasmaUni.uTime.value = now; plasmaUni.uSwirl.value = swirl;
+      plasmaUni.uColor.value.copy(fc); plasmaUni.uLevel.value = fv * life;
+      plasmaUni.uBoil.value = 0.08 + low * 0.14 + surge * 0.12;
+      plasmaUni.uFlash.value = Math.max(flash * 0.6, reignite);
+      plasma.scale.setScalar(1.7 + low * 0.5 * fv + surge * 0.6 + reignite * 0.8 - scram * 0.9);
+      corona.forEach((g, i) => { (g.material as THREE.SpriteMaterial).color.copy(fc).lerp(new THREE.Color(1, 1, 1), i ? 0 : 0.12).multiplyScalar(fv * life * (1 + flash + reignite * 2)); g.scale.setScalar((i ? 15 : 7) * (0.8 + low * 0.4 + surge * 0.3)); });
+      rings.forEach((r, i) => {
+        r.spin += dt * (0.25 + i * 0.18 + midB * 1.2 + surge * 0.8) * (i % 2 ? -1 : 1) * (1 - scram * 0.85);
+        r.g.rotation.z = r.spin;
+      });
+      ringMat.emissive.copy(fc).multiplyScalar(fv * (0.15 + low * 0.3 + flash * 0.5) * (1 - scram * 0.8));
+      streamUni.uTime.value = now; streamUni.uSwirl.value = swirl * 1.5;
+      streamUni.uColor.value.copy(fc); streamUni.uLevel.value = fv * life; streamUni.uSpark.value = highB;
+      streamUni.uMajor.value = 2.1 + surge * 0.4;
+      streamUni.uPx.value = (renderer.domElement.height || 720) / (2 * Math.tan((camera.fov * Math.PI) / 360));
+      // On the kick (the alarms' gate): arcs and a shockwave.
+      if (kickRises !== arcRise) {
+        arcRise = kickRises; arcAt = now; shellAt = now;
+        arcEnds.forEach((e, i) => {
+          const r = rings[i % 3];
+          const a = Math.random() * Math.PI * 2;
+          const on = new THREE.Vector3(Math.cos(a) * r.r, Math.sin(a) * r.r, 0).applyEuler(r.g.rotation);
+          e.a.copy(CORE).addScaledVector(on.clone().normalize(), plasma.scale.x * 0.9);
+          e.b.copy(CORE).add(on);
+          e.seed = Math.random() * 100;
+        });
+      }
+      const arcAge = now - arcAt;
+      arcs.group.visible = arcAge < 0.3 && fv > 0.01;
+      if (arcs.group.visible) {
+        const k = (1 - arcAge / 0.3) * fv * 2.5;
+        arcEnds.forEach((e, i) => {
+          bolt(e.a, e.b, e.seed, now, 30, 0.18, arcPts);
+          for (let j = 0; j < SEG; j++) arcs.set(i * SEG + j, arcPts[j], arcPts[j + 1], fc, k * (hash(Math.floor(now * 40) + i) > 0.2 ? 1 : 0.3));
+        });
+        arcs.done();
+      }
+      const sa2 = (now - shellAt) / 0.6;
+      shell.visible = sa2 < 1 && fv > 0.01;
+      if (shell.visible) { shell.scale.setScalar(plasma.scale.x + sa2 * 5); shellUni.uAge.value = sa2; shellUni.uColor.value.copy(fc).multiplyScalar(fv); }
+
+      // The reactor's blue, and the fusion's light, through the window.
       const hv = lvl('hall');
-      blue.color.copy(cH); blue.intensity = hv * (300 + surge * 600) * (1 - scram * 0.6);
-      blueSpill.color.copy(cH); blueSpill.intensity = hv * (12 + surge * 25);
+      fusionLight.color.copy(fc).lerp(cH, 0.3);
+      fusionLight.intensity = (hv * 80 + fv * life * (180 + low * 160 + flash * 300 + reignite * 800)) * (1 - scram * 0.6);
+      fusionLight.distance = 60;
+      blueSpill.color.copy(fc).lerp(cH, 0.4); blueSpill.intensity = (hv * 10 + fv * life * (14 + flash * 20)) * (1 + surge);
 
       // The air.
       const fog = scene.fog as THREE.FogExp2;
@@ -503,7 +722,13 @@ async function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer)
       if (view === 1) { camera.position.set(Math.sin(t * 0.07 + orbit) * 0.6, 2.4 + hgt * 0.5, -6.5 + 2.2 * dd); look.set(Math.sin(t * 0.07 + orbit) * 0.3, 2.38, -6.5); }
       else if (view === 2) { const s = (t * 0.03 + orbit) % 1; camera.position.set(Math.sin(s * Math.PI * 2) * 3.5, 1.65 + hgt * 0.5, 5.5 - s * 7 * dd); look.set(Math.sin(s * Math.PI * 2 + 0.6) * 2, 1.9, -6.5); }
       else if (view === 3) { const a = 0.7 + Math.sin(t * 0.04 + orbit) * 0.25; camera.position.set(Math.sin(a) * 9 * dd, 3.9 + hgt * 0.3, 1.5 + Math.cos(a) * 5 * dd); look.set(0, 1.4, -3.5); }
-      else if (view === 4) { camera.position.set(-9.2, 1.95 + hgt * 0.4, 0.2 + Math.sin(t * 0.05) * 0.8); look.set(-25, -1.6, -1 + Math.sin(t * 0.04) * 3); }
+      else if (view === 4) { camera.position.set(-9.2, 1.95 + hgt * 0.4, 0.2 + Math.sin(t * 0.05) * 0.8); look.set(-25, 1.2, -1 + Math.sin(t * 0.04) * 2); }
+      else if (view === 6) {
+        // In the hall, circling the core on the window's side, the far wall behind it.
+        const a = Math.sin(t * 0.06 + orbit) * 1.0;
+        camera.position.set(-25 + Math.cos(a) * 10 * dd, 3.6 + hgt * 2 + Math.sin(t * 0.09) * 1.5, -1 + Math.sin(a) * 10 * dd);
+        look.set(-25, 3.0, -1);
+      }
       else if (view === 5) { camera.position.set(Math.sin(t * 0.05 + orbit) * 6.5, 1.7 + hgt * 0.5, -3.4 * dd); look.set(Math.sin(t * 0.05 + orbit) * 6.5 * 0.8, 2.2, -6.5); }
       else { camera.position.set(1.05 + Math.sin(t * 0.11) * 0.08, 1.9 + hgt * 0.5, -1.15 + 0.6 * (dd - 1)); look.set(-0.2, 1.7, -6.5); } // over the middle operator's right shoulder
       camera.lookAt(look);
@@ -514,7 +739,7 @@ async function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer)
         [new THREE.Vector3(0, 2.38, -6.45), cCore, lvl('core') * (0.4 + surge)],
         [beacons[0].at, cB, Math.max(flash, scram) * bv],
         [beacons[1].at, cB, Math.max(flash, scram) * bv],
-        [new THREE.Vector3(-10, 1.8, -0.2), cH, hv * (0.3 + surge)],
+        [CORE, cH, (hv * 0.3 + lvl('fusion')) * (0.4 + surge + flash * 0.5) * (1 - scram * 0.8)],
       ];
       src.forEach(([p, c, k], i) => { shafts[i].pos.copy(p); shafts[i].color.copy(c); shafts[i].k = k; });
       cineOpts = {
@@ -551,14 +776,14 @@ export const reaktor: ShaderDef = {
   imageShader: sovietImage(imageHead),
   scene: { url: 'scenes/reaktor.glb', setup: setupReaktor },
   palettes: [
-    { name: 'Night Shift', colors: { core: '#fff2d8', alarm: '#ff1a0a', lights: '#e8f4ff', crt: '#5aff8a', beacons: '#ff2010', hall: '#3a7aff', haze: '#0a0d10' } },
-    { name: 'Cherenkov', colors: { core: '#8ac8ff', alarm: '#ff2a4a', lights: '#c8dcff', crt: '#7ad8ff', beacons: '#ff3050', hall: '#2a6aff', haze: '#060a14' } },
-    { name: 'Amber Console', colors: { core: '#ffc070', alarm: '#ff3a10', lights: '#ffe0b0', crt: '#ffb040', beacons: '#ff5a10', hall: '#4a8aff', haze: '#120c06' } },
-    { name: 'Meltdown', colors: { core: '#ff6a3a', alarm: '#ff0a0a', lights: '#ffb0a0', crt: '#ff5a3a', beacons: '#ff0a0a', hall: '#ff3a1a', haze: '#140404' } },
-    { name: 'Isotope', colors: { core: '#b8ff7a', alarm: '#ff2a8a', lights: '#e0ffe0', crt: '#9aff3a', beacons: '#ff2a8a', hall: '#3affb0', haze: '#061208' } },
+    { name: 'Night Shift', colors: { core: '#fff2d8', alarm: '#ff1a0a', lights: '#e8f4ff', crt: '#5aff8a', beacons: '#ff2010', hall: '#3a7aff', haze: '#0a0d10', fusion: '#8ac4ff' } },
+    { name: 'Cherenkov', colors: { core: '#8ac8ff', alarm: '#ff2a4a', lights: '#c8dcff', crt: '#7ad8ff', beacons: '#ff3050', hall: '#2a6aff', haze: '#060a14', fusion: '#6aa8ff' } },
+    { name: 'Amber Console', colors: { core: '#ffc070', alarm: '#ff3a10', lights: '#ffe0b0', crt: '#ffb040', beacons: '#ff5a10', hall: '#4a8aff', haze: '#120c06', fusion: '#ff9a4a' } },
+    { name: 'Meltdown', colors: { core: '#ff6a3a', alarm: '#ff0a0a', lights: '#ffb0a0', crt: '#ff5a3a', beacons: '#ff0a0a', hall: '#ff3a1a', haze: '#140404', fusion: '#ff4a2a' } },
+    { name: 'Isotope', colors: { core: '#b8ff7a', alarm: '#ff2a8a', lights: '#e0ffe0', crt: '#9aff3a', beacons: '#ff2a8a', hall: '#3affb0', haze: '#061208', fusion: '#7aff9a' } },
   ],
   elements: [
-    { id: 'view', name: 'View', description: 'Over an operator\'s shoulder, close on the core map, a walk through the room, high in the corner, through the window to the reactor hall, or drifting along the board.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / VIEWS.length, canHide: false, defaultVisible: true, options: VIEWS },
+    { id: 'view', name: 'View', description: 'Over an operator\'s shoulder, close on the core map, a walk through the room, high in the corner, through the window to the reactor hall, drifting along the board, or in the hall circling the fusion core.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / VIEWS.length, canHide: false, defaultVisible: true, options: VIEWS },
     { id: 'core', name: 'Core Map', description: 'The disc of channel lamps as the spectrum, low in the middle, high at the rim; the control rods\' lamps green. Its colour, and how much lights.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.85, canHide: true, defaultVisible: true, defaultColor: '#fff2d8' },
     { id: 'dials', name: 'Rod Dials', description: 'The rod position dials and the gauges, their needles following the bands.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.9, canHide: true, defaultVisible: true },
     { id: 'alarm', name: 'Alarms', description: 'On the kick (past 0.75): a ring across the core map, alarm tiles flashing up, the beacons. The alarm colour.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#ff1a0a' },
@@ -567,6 +792,7 @@ export const reaktor: ShaderDef = {
     { id: 'lights', name: 'Ceiling Lights', description: 'The fluorescent panels: colour and level; a few flicker, more with the hats.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.7, canHide: true, defaultVisible: true, defaultColor: '#e8f4ff' },
     { id: 'crt', name: 'Screens', description: 'The consoles\' CRTs: figures and the spectrum, in their phosphor colour.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.8, canHide: true, defaultVisible: true, defaultColor: '#5aff8a' },
     { id: 'beacons', name: 'Beacons', description: 'The red beacons turning on the board and the back wall; they flash on the kick.', defaultBand: 'sig1', defaultAmount: 0.5, defaultLevel: 0.2, canHide: true, defaultVisible: true, defaultColor: '#ff2010' },
+    { id: 'fusion', name: 'Fusion Core', description: 'The ball of plasma in its rings over the reactor: swelling with the low end, its rings spinning with the mids, its streams sparking with the hats; arcs and a shockwave on the kick, a flare on the surge, an ember on the SCRAM. Its colour.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.8, canHide: true, defaultVisible: true, defaultColor: '#8ac4ff' },
     { id: 'hall', name: 'Reactor Hall', description: 'The blue from between the reactor\'s caps, through the window; up with the low end and the surges.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#3a7aff' },
     { id: 'crew', name: 'Operators', description: 'The scientists at the consoles, machine guns for heads: from working to swaying and nodding with the beat (the muzzles dip). Hide to empty the room.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.25, canHide: true, defaultVisible: true },
     { id: 'gunfire', name: 'Gunfire', description: 'A muzzle flash from one of the operators\' heads on the hard kicks (past 0.85).', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true },

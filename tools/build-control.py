@@ -326,8 +326,9 @@ def hall():
             B.box((x - s * .44, y - s * .44, z0 + .02), (x + s * .44, y + s * .44, z0 + h), 'CapTop', .45, rnd.uniform(.75, 1.0))
     # The refuelling crane's bridge, across the hall on its rails.
     for y in (y0 + .6, y1 - .6): B.box((x0, y - .3, z0 + 9), (x1, y + .3, z0 + 9.6), 'Rusty', 2, .7)
-    B.box((-30, y0 + .6, z0 + 8.6), (-26, y1 - .6, z0 + 10.2), 'Rusty', 2, .8)
-    B.box((-29.2, -2, z0 + 3.5), (-26.8, 2, z0 + 8.6), 'GarageGreen', 1.5, .8)
+    # Parked at the far end, clear of the fusion core over the reactor.
+    B.box((-38, y0 + .6, z0 + 8.6), (-34, y1 - .6, z0 + 10.2), 'Rusty', 2, .8)
+    B.box((-37.2, -2, z0 + 3.5), (-34.8, 2, z0 + 8.6), 'GarageGreen', 1.5, .8)
     return B.done()
 
 pan = board()
