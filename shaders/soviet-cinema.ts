@@ -37,16 +37,47 @@ uniform float uShafts;
 uniform vec2 uLightPos[4];
 uniform vec3 uLightCol[4];
 uniform float uLightK[4];
+uniform float uComic;
+uniform float uInk;
+uniform float uAction;
+uniform float uSeed;
 varying vec2 vUv;
 float viewZ(vec2 uv){
   float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
   return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
 }
 float coc(float z){ return clamp(abs(z - uFocus) / max(z, 0.1) * uAperture * 0.9, 0.0, 1.0); }
+float hashC(float n){ return fract(sin(n * 91.7) * 43758.5453); }
 void main(){
   vec2 uv = vUv;
   vec3 c = texture2D(tColor, uv).rgb;
   float z = viewZ(uv);
+  if (uComic > 0.0) {
+    // Comic: ink. Outlines where the depth jumps, crease lines where it bends
+    // (near things only), detail lines where the light changes hard; action
+    // lines in from the frame's edges on the kick. Ink is written as -8, which
+    // no light can be, so the image shader can find it after the bloom.
+    vec2 px = uInk * max(1.0, uRes.y / 640.0) / uRes;
+    float zl = viewZ(uv - vec2(px.x, 0.0)), zr = viewZ(uv + vec2(px.x, 0.0));
+    float zd = viewZ(uv - vec2(0.0, px.y)), zu = viewZ(uv + vec2(0.0, px.y));
+    float sil = max(max(abs(zl - z), abs(zr - z)), max(abs(zu - z), abs(zd - z))) / max(min(min(zl, zr), min(zu, min(zd, z))), 0.1);
+    float crease = (abs(zl + zr - 2.0 * z) + abs(zu + zd - 2.0 * z)) / max(z, 0.1);
+    float ink = step(0.09, sil) + step(0.012, crease) * (1.0 - smoothstep(40.0, 120.0, z));
+    float L = log(dot(c, vec3(0.3, 0.59, 0.11)) + 0.02);
+    float Lx = log(dot(texture2D(tColor, uv + vec2(px.x, 0.0)).rgb, vec3(0.3, 0.59, 0.11)) + 0.02);
+    float Ly = log(dot(texture2D(tColor, uv + vec2(0.0, px.y)).rgb, vec3(0.3, 0.59, 0.11)) + 0.02);
+    ink += step(1.1, max(abs(Lx - L), abs(Ly - L))) * (1.0 - smoothstep(25.0, 60.0, z));
+    if (uAction > 0.0) {
+      vec2 q = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+      float a = atan(q.y, q.x) / 6.28318 * 140.0;
+      float k = floor(a);
+      float w = abs(fract(a) - 0.5) * 2.0;
+      float on = step(0.55, hashC(k + uSeed)) * step(w, 0.35 + 0.3 * hashC(k * 3.1 + uSeed));
+      ink += on * step(0.32 + 0.25 * hashC(k * 7.7 + uSeed) + (1.0 - uAction) * 0.5, length(q));
+    }
+    gl_FragColor = ink > 0.5 ? vec4(-8.0, -8.0, -8.0, 1.0) : vec4(c, 1.0);
+    return;
+  }
   // Depth of field: a golden-angle gather, each tap weighted by its own blur
   // so a sharp subject does not smear over a soft background.
   float r0 = coc(z);
@@ -124,6 +155,7 @@ export class Cinema {
         uLightPos: { value: [0, 1, 2, 3].map(() => new THREE.Vector2()) },
         uLightCol: { value: [0, 1, 2, 3].map(() => new THREE.Color()) },
         uLightK: { value: [0, 0, 0, 0] },
+        uComic: { value: 0 }, uInk: { value: 1 }, uAction: { value: 0 }, uSeed: { value: 0 },
       },
     });
     this.quad = new FullScreenQuad(this.fx);
@@ -152,6 +184,8 @@ export class Cinema {
    */
   render(r: THREE.WebGLRenderer, out: THREE.WebGLRenderTarget, opts: {
     ao: number; focus: number; aperture: number; lens: number; shafts: number; lights: CinemaLight[]; clear: THREE.Color;
+    /** Comic ink (Tropis): line width in pixels at 640 lines, and the kick's action lines 0..1 with their seed. */
+    comic?: { ink: number; action: number; seed: number };
   }) {
     r.setRenderTarget(this.beauty);
     r.setClearColor(opts.clear, 1);
@@ -178,6 +212,8 @@ export class Cinema {
     u.uAperture.value = opts.aperture;
     u.uLens.value = opts.lens;
     u.uShafts.value = opts.shafts;
+    u.uComic.value = opts.comic ? 1 : 0;
+    if (opts.comic) { u.uInk.value = opts.comic.ink; u.uAction.value = opts.comic.action; u.uSeed.value = opts.comic.seed; }
     for (let i = 0; i < 4; i++) {
       const L = opts.lights[i];
       if (!L || L.k <= 0) { u.uLightK.value[i] = 0; continue; }

@@ -18,7 +18,7 @@ import type { SceneRuntime, ShaderDef } from '../types';
 import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
   animateActor, byName, cinemaElements, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLamp, makeRain,
-  materialOf, sovietImage, standHeight, takePart, weathered, windowUniforms, type Actor, type CastId,
+  materialOf, standHeight, takePart, weathered, windowUniforms, type Actor, type CastId,
 } from './soviet-kit';
 import { Cinema, Mirror, type CinemaLight } from './soviet-cinema';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -39,7 +39,89 @@ import { loadSceneGLB } from '../scene-loader';
  */
 
 const VIEWS = ['Peron', 'Warung', 'Tugu', 'Jalan', 'Atas', 'Kota'];
-const GRADES = ['Colour', 'Cold', 'Noir'];
+/** The sound words that burst on the kicks. */
+const SFX = ['DUAR!', 'JEDER!', 'DOR!', 'BRAK!', 'CETAR!', 'DUG!'];
+
+/**
+ * The comic finish: the ink from the cinema pass (marked -8) laid in solid;
+ * the light in flat bands, punchy, the shadows a deep indigo rather than
+ * black, halftone dots through them; off-white paper with its fibres; a
+ * black panel border and a white gutter.
+ */
+const comicImage = (head: string) => `${head}
+uniform float grain_react;
+uniform float grain_visible;
+float hp(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main(){
+  vec2 uv = vUv;
+  vec2 P = uv * iResolution.xy;
+  vec3 raw = texture2D(iChannel0, uv).rgb;
+  vec3 paper = vec3(0.96, 0.93, 0.85) * (0.97 + 0.03 * hp(floor(P / 3.0)));
+  vec3 inkC = vec3(0.035, 0.03, 0.06);
+  vec3 c;
+  if (min(raw.r, min(raw.g, raw.b)) < -2.0) {
+    c = inkC;
+  } else {
+    c = pow(aces(max(raw, 0.0) * 1.25), vec3(1.0 / 2.2));
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    // Punchy, then flat: four bands of light, the colour kept.
+    c = clamp(mix(vec3(l), c, 1.7), 0.0, 1.0);
+    float band = (floor(l * 4.0) + smoothstep(0.82, 1.0, fract(l * 4.0))) / 4.0;
+    c *= (band + 0.06) / (l + 0.06);
+    // The shadows printed in indigo, not black.
+    c = mix(vec3(0.09, 0.07, 0.2), c, smoothstep(0.0, 0.22, band));
+    // Halftone: dots on a 45-degree screen, bigger the darker.
+    float cell = max(4.5, iResolution.y / 150.0);
+    vec2 g = mat2(0.7071, -0.7071, 0.7071, 0.7071) * P / cell;
+    float r = length(fract(g) - 0.5);
+    float shade = 1.0 - smoothstep(0.06, 0.42, l);
+    float dotR = 0.58 * sqrt(shade);
+    float dots = smoothstep(dotR + 0.05, dotR - 0.05, r) * step(0.05, shade);
+    c = mix(c, c * 0.35 + inkC * 0.4, dots * 0.8);
+    // Bright and flat: lighter dots of the colour itself (Ben-Day), on the paper.
+    float hi = smoothstep(0.6, 0.85, l) * (1.0 - smoothstep(0.92, 1.0, l));
+    float bd = smoothstep(0.32, 0.26, length(fract(P / (cell * 0.8)) - 0.5));
+    c = mix(c, mix(paper, c, 0.55 + 0.45 * bd), hi * 0.5);
+    c *= mix(vec3(1.0), paper, 0.25);
+  }
+  // The panel: a black border, a white gutter outside it.
+  vec2 e = min(uv, 1.0 - uv) * iResolution.xy;
+  float edge = min(e.x, e.y), B = iResolution.y * 0.014;
+  if (edge < B * 0.5) c = paper;
+  else if (edge < B) c = inkC;
+  c += (hp(P + fract(iTime) * 91.0) - 0.5) * grain_visible * grain_react * 0.06;
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+/** A sound word on a starburst, yellow and red, inked; once per word. */
+function sfxTexture(word: string, k: number) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 320;
+  const g = c.getContext('2d')!;
+  const rng = (i: number) => hash(i * 7.31 + k * 3.3);
+  g.translate(256, 160);
+  g.beginPath();
+  const N = 18;
+  for (let i = 0; i <= N * 2; i++) {
+    const a = (i / (N * 2)) * Math.PI * 2;
+    const r = i % 2 ? 95 + rng(i) * 25 : 140 + rng(i) * 30;
+    g.lineTo(Math.cos(a) * r * 1.55, Math.sin(a) * r * 0.95);
+  }
+  g.closePath();
+  g.fillStyle = k % 2 ? '#ffe11a' : '#ffffff';
+  g.fill();
+  g.lineWidth = 9; g.strokeStyle = '#120a14'; g.stroke();
+  g.rotate((rng(99) - 0.5) * 0.35);
+  g.font = `900 ${word.length > 4 ? 92 : 118}px Impact, "Arial Black", sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.lineWidth = 16; g.strokeStyle = '#120a14'; g.strokeText(word, 0, 6);
+  g.fillStyle = k % 2 ? '#e8141a' : '#1a5ae8';
+  g.fillText(word, 0, 6);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 const TICKER =
   'PERHATIAN, PERHATIAN.   KEPADA PARA PENUMPANG DIMOHON UNTUK TETAP TERTIB DAN MENJAGA BARANG BAWAAN MASING-MASING.   ' +
@@ -838,11 +920,25 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const boltPts = Array.from({ length: 31 }, () => new THREE.Vector3());
 
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 6000);
+  // The sound words, on the camera, in front of everything.
+  scene.add(camera);
+  const sfxGroup = new THREE.Group();
+  camera.add(sfxGroup);
+  const sfxSprites = SFX.map((w, k) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sfxTexture(w, k), transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+    sp.renderOrder = 999;
+    sp.visible = false;
+    sfxGroup.add(sp);
+    return sp;
+  });
+  const sfxGate = makeGate(0.8, 0.05);
+  let sfxRises = 0, sfxAt = -9, sfxK = 0, sfxLast = -9, action = 0, actionSeed = 0;
+  const sfxPos = new THREE.Vector2();
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.5, 0.8);
   const cinema = new Cinema(scene, camera);
   cinema.collectGlows();
   const shafts: CinemaLight[] = [0, 1, 2, 3].map(() => ({ pos: new THREE.Vector3(), color: new THREE.Color(), k: 0 }));
-  let cineOpts = { ao: 1, focus: 20, aperture: 0, lens: 0, shafts: 0, lights: shafts, clear: new THREE.Color() };
+  let cineOpts = { ao: 1, focus: 20, aperture: 0, lens: 0, shafts: 0, lights: shafts, clear: new THREE.Color(), comic: { ink: 1, action: 0, seed: 0 } };
   const tmpV = new THREE.Vector3(), look = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   const c = () => new THREE.Color();
   const col = { neon: c(), tubes: c(), signs: c(), buses: c(), carts: c(), lamps: c(), tugu: c(), stadium: c(), lightning: c(), ticker: c(), haze: c() };
@@ -1030,7 +1126,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       skyUni.uGlow.value.copy(col.haze).multiplyScalar(1.4).add(new THREE.Color().copy(col.lamps).multiplyScalar(0.04));
       skyUni.uFlash.value.copy(col.lightning).multiplyScalar(fl * 1.2);
       (scene.background as THREE.Color).copy(col.haze);
-      bloom.strength = 0.15 + react(u, 'bloom') * 0.45 + fl * 0.3;
+      bloom.strength = 0.08 + react(u, 'bloom') * 0.25 + fl * 0.3;
 
       // The camera.
       const view = option(u, 'view', VIEWS.length);
@@ -1080,15 +1176,48 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         [b.copy(STADION).setY(40).clone(), col.stadium, fOn * 0.6],
       ];
       sources.forEach(([p, cc, k], i) => { shafts[i].pos.copy(p); shafts[i].color.copy(cc); shafts[i].k = k; });
+
+      // The sound words on the kick, a different one each time, not two in 0.45 s; action lines with them.
+      const xv = shown(u, 'sfx') ? react(u, 'sfx') : 0;
+      sfxGate.update(xv);
+      if (sfxGate.rises !== sfxRises) {
+        sfxRises = sfxGate.rises;
+        if (now - sfxLast > 0.45) {
+          sfxLast = sfxAt = now;
+          sfxK = (sfxK + 1 + Math.floor(Math.random() * (SFX.length - 1))) % SFX.length;
+          const side = Math.random() < 0.5 ? -1 : 1;
+          sfxPos.set(side * (0.35 + Math.random() * 0.3), (Math.random() - 0.35) * 0.5);
+          action = 1;
+          actionSeed = Math.random() * 100;
+        }
+      }
+      action *= Math.exp(-wdt * 5);
+      // (A test hook: hold a word mid-burst.)
+      const hold = (runtime as any).sfxHold as number | undefined;
+      if (hold !== undefined && hold >= 0) { sfxK = hold; sfxAt = now - 0.3; action = 0.8; actionSeed = 7; }
+      const age = now - sfxAt;
+      const aspect = camera.aspect;
+      const hh = 2 * Math.tan((camera.fov * Math.PI) / 360);
+      sfxSprites.forEach((sp, k) => {
+        sp.visible = k === sfxK && age < 0.7;
+        if (!sp.visible) return;
+        const pop = age < 0.09 ? (age / 0.09) * 1.2 : age < 0.16 ? 1.2 - ((age - 0.09) / 0.07) * 0.2 : 1;
+        const s = hh * 0.42 * pop;
+        sp.position.set(sfxPos.x * hh * aspect * 0.5, sfxPos.y * hh * 0.5, -1);
+        sp.scale.set(s * 1.6, s, 1);
+        sp.material.rotation = (hash(k + sfxAt) - 0.5) * 0.4;
+        sp.material.opacity = age < 0.5 ? 1 : 1 - (age - 0.5) / 0.2;
+      });
       cineOpts = {
         ao: shown(u, 'ao') ? react(u, 'ao') : 0,
         focus: camera.position.distanceTo(look),
         aperture: shown(u, 'focus') ? react(u, 'focus') : 0,
         lens: lens * 0.6, shafts: lens * 0.6, lights: shafts, clear: (scene.background as THREE.Color).clone(),
+        comic: { ink: shown(u, 'ink') ? 1.4 + react(u, 'ink') * 2.6 : 0.01, action: shown(u, 'sfx') ? action : 0, seed: actionSeed },
       };
     },
     render(r, rt) {
-      mirror.update(r, scene, camera, [road, rain.lines], scene.background as THREE.Color);
+      mirror.update(r, scene, camera, [road, rain.lines, sfxGroup], scene.background as THREE.Color);
       cinema.render(r, rt, cineOpts);
       bloom.render(r, null as any, rt, 0, false);
     },
@@ -1114,7 +1243,7 @@ export const tropis: ShaderDef = {
     'the last minibuses lit inside, shophouses with their signs as a spectrum, food carts steaming, a farmer-soldier monument at the roundabout, a stadium\'s ring roof beyond; palms, sodium light, moths, wet asphalt, a storm over the sea. ' +
     'Built in Blender; props, materials and sky: Poly Haven (CC0). People: Atahan3D, CC-BY-4.0.',
   bufferShader: sceneBuffer('Tropis', 'scene-tropis.ts'),
-  imageShader: sovietImage(imageHead),
+  imageShader: comicImage(imageHead),
   scene: { url: 'scenes/tropis.glb', setup: setupTropis },
   palettes: [
     { name: 'Sodium', colors: { neon: '#ff2a1a', tubes: '#d8ffe8', signs: '#fff2d0', buses: '#ffe0b0', carts: '#ffb060', lamps: '#ff9a3a', tugu: '#ffd8a0', stadium: '#e8f0ff', lightning: '#e0e0ff', ticker: '#ff8a1a', haze: '#1a120a' } },
@@ -1142,7 +1271,8 @@ export const tropis: ShaderDef = {
     { id: 'city', name: 'City', description: 'Jakarta\'s towers all round, far off: how many windows are lit; a few change on every beat, and the red lights on the roofs blink with it.', defaultBand: 'low', defaultAmount: 0.3, defaultLevel: 0.4, canHide: true, defaultVisible: true },
     { id: 'haze', name: 'Humidity', description: 'The heavy air: its colour and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.35, canHide: true, defaultVisible: true, defaultColor: '#1a120a' },
     ...cinemaElements(),
-    { id: 'grade', name: 'Grade', description: 'Colour, Cold (drained, blue in the shadows), or Noir (black and white, hard).', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0, canHide: false, defaultVisible: true, options: GRADES },
+    { id: 'ink', name: 'Ink', description: 'How heavy the comic\'s ink lines are.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
+    { id: 'sfx', name: 'Sound Words', description: 'DUAR! JEDER! DOR! BRAK! CETAR! DUG! - a sound word bursts onto the page on the hard kicks, with action lines.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true },
     { id: 'grain', name: 'Grain', description: 'Film grain.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'bloom', name: 'Bloom', description: 'How far the light spills; it flares with the lightning.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.5, canHide: false, defaultVisible: true },
   ],
