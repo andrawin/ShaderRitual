@@ -71,11 +71,11 @@ void main(){
     // The shadows printed in indigo, not black.
     c = mix(vec3(0.09, 0.07, 0.2), c, smoothstep(0.0, 0.22, band));
     // Halftone: dots on a 45-degree screen, bigger the darker.
-    float cell = max(4.5, iResolution.y / 150.0);
+    float cell = max(3.0, iResolution.y / 270.0);
     vec2 g = mat2(0.7071, -0.7071, 0.7071, 0.7071) * P / cell;
     float r = length(fract(g) - 0.5);
     float shade = 1.0 - smoothstep(0.06, 0.42, l);
-    float dotR = 0.58 * sqrt(shade);
+    float dotR = 0.5 * sqrt(shade);
     float dots = smoothstep(dotR + 0.05, dotR - 0.05, r) * step(0.05, shade);
     c = mix(c, c * 0.35 + inkC * 0.4, dots * 0.8);
     // Bright and flat: lighter dots of the colour itself (Ben-Day), on the paper.
@@ -1192,9 +1192,6 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         }
       }
       action *= Math.exp(-wdt * 5);
-      // (A test hook: hold a word mid-burst.)
-      const hold = (runtime as any).sfxHold as number | undefined;
-      if (hold !== undefined && hold >= 0) { sfxK = hold; sfxAt = now - 0.3; action = 0.8; actionSeed = 7; }
       const age = now - sfxAt;
       const aspect = camera.aspect;
       const hh = 2 * Math.tan((camera.fov * Math.PI) / 360);
@@ -1213,7 +1210,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         focus: camera.position.distanceTo(look),
         aperture: shown(u, 'focus') ? react(u, 'focus') : 0,
         lens: lens * 0.6, shafts: lens * 0.6, lights: shafts, clear: (scene.background as THREE.Color).clone(),
-        comic: { ink: shown(u, 'ink') ? 1.4 + react(u, 'ink') * 2.6 : 0.01, action: shown(u, 'sfx') ? action : 0, seed: actionSeed },
+        comic: { ink: shown(u, 'ink') ? 0.7 + react(u, 'ink') * 1.4 : 0.01, action: shown(u, 'sfx') ? action : 0, seed: actionSeed },
       };
     },
     render(r, rt) {
