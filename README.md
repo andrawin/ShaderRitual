@@ -442,6 +442,19 @@ changes (another network), add the app again from the new address.
   rat, power poles; asphalt, tiles, concrete, plaster, bark; Dresden Station
   Night), packed by `tools/prep-soviet.mjs`. The people are Atahan3D's, as in
   Mikrorayon. Signs are set in DejaVu Sans.
+  From Sketchfab, all CC-BY-4.0, packed by `tools/prep-tropis-kit.mjs`:
+  [Torino 2022](https://sketchfab.com/3d-models/torino-2022-497eb3c64ac24841be4ce9408677390a)
+  by FrankFkN (the BRT bus; its livery recoloured in the app),
+  [Toyota Avanza](https://sketchfab.com/3d-models/toyota-avanza-0b370c43698542cfb7495fcb03c3c366)
+  by Nieve5677 (simplified, repainted),
+  [Gerobak Lumpia](https://sketchfab.com/3d-models/gerobak-lumpia-bca4551289cb456dbf2de4ed91e4acfc)
+  by billionlioe,
+  [Asian Themed Low Poly Night City Buildings](https://sketchfab.com/3d-models/asian-themed-low-poly-night-city-buildings-9f0343aff4814b758dc6e905aba5b5e0)
+  by 99.Miles, and the towers of
+  [Jakarta, Java, Indonesia](https://sketchfab.com/3d-models/jakarta-java-indonesia-54772817abe74df2a75672329db18146)
+  by jack.simmons (only buildings over 35 m, windows drawn by the app; the
+  building data © OpenStreetMap contributors, ODbL; the model's Esri basemap
+  is not used).
 - **Reaktor**'s control room and reactor hall are modelled and their
   occlusion baked in Blender by `tools/build-control.py`, with Poly Haven
   materials (CC0: painted plaster, Soviet floor tiles, painted concrete floor,

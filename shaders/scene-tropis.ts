@@ -6,7 +6,11 @@
  * stadium and the palms are modelled and their occlusion baked in Blender by
  * tools/build-tropis.py; props, materials and sky from Poly Haven (CC0),
  * packed by tools/prep-soviet.mjs. The people are Atahan3D's characters
- * (CC-BY-4.0), rigged by tools/build-goths.py.
+ * (CC-BY-4.0), rigged by tools/build-goths.py. From Sketchfab, all CC-BY-4.0,
+ * packed by tools/prep-tropis-kit.mjs: "Torino 2022" by FrankFkN, "Toyota
+ * Avanza" by Nieve5677, "Gerobak Lumpia" by billionlioe, "Asian Themed Low
+ * Poly Night City Buildings" by 99.Miles, and the towers of "Jakarta, Java,
+ * Indonesia" by jack.simmons (buildings © OpenStreetMap contributors, ODbL).
  */
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -17,6 +21,8 @@ import {
   materialOf, sovietImage, standHeight, takePart, weathered, windowUniforms, type Actor, type CastId,
 } from './soviet-kit';
 import { Cinema, Mirror, type CinemaLight } from './soviet-cinema';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { loadSceneGLB } from '../scene-loader';
 
 /*
  * "Tropis" — a scene shader: tropical Soviet. Jakarta, two in the morning.
@@ -213,6 +219,44 @@ void main(){
   gl_FragColor = vec4(uColor * a, a);
 }`;
 
+/** The city's towers, far off: windows lit floor by floor, through the haze. */
+const towerVertex = /* glsl */ `
+varying vec3 vW;
+void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const towerFragment = /* glsl */ `
+uniform float uLit;
+uniform float uBeat;
+uniform float uTime;
+uniform vec3 uWarm;
+uniform vec3 uCool;
+uniform vec3 uFog;
+uniform float uFogD;
+varying vec3 vW;
+float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main(){
+  vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
+  vec3 c = vec3(0.012, 0.012, 0.015);
+  if (abs(n.y) < 0.5) {
+    // Along the wall, and up it: a window every 3.2 m, a floor every 3.6.
+    vec2 t = normalize(vec2(-n.z, n.x));
+    vec2 g = vec2(dot(vW.xz, t) / 3.2, vW.y / 3.6);
+    vec2 cell = floor(g), f = fract(g);
+    float pane = step(0.18, f.x) * step(f.x, 0.82) * step(0.25, f.y) * step(f.y, 0.85);
+    float floorLit = step(0.86, h2(vec2(cell.y, floor(dot(vW.xz, vec2(0.013, 0.017))))));
+    // Some windows change on the beat, so the city twinkles in time.
+    float seed = h2(cell + floor(uBeat) * step(0.85, h2(cell * 1.3)) * 0.37);
+    float lit = max(step(seed, uLit), floorLit);
+    vec3 tint = h2(cell + 3.1) < 0.7 ? uWarm : uCool;
+    vec3 win = tint * pane * lit * (0.6 + 0.6 * h2(cell + 9.2)) * 1.6;
+    // Far off a window is smaller than a pixel: the wall's average glow instead.
+    float px = max(length(fwidth(g)), 1e-4);
+    vec3 avg = mix(uWarm, uCool, 0.3) * 0.36 * (uLit + 0.14) * 1.6;
+    c += mix(win, avg, smoothstep(0.35, 0.9, px));
+  }
+  float d = length(vW - cameraPosition) * uFogD * 0.15;
+  gl_FragColor = vec4(mix(c, uFog, 1.0 - exp(-d * d)), 1.0);
+}`;
+
 function tickerTexture() {
   const c = document.createElement('canvas');
   const g = c.getContext('2d')!;
@@ -236,7 +280,8 @@ function tickerTexture() {
 /* -------------------------------- Scene -------------------------------- */
 
 async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
-  const cast = await loadCast().catch(() => null);
+  const [cast, kit] = await Promise.all([loadCast().catch(() => null), loadSceneGLB('scenes/tropis-kit.glb').catch(() => null)]);
+  const fromKit = (name: string) => { const o = kit ? byName(kit, name) : null; if (!o) return null; o.removeFromParent(); return o; };
   const scene = new THREE.Scene();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -375,9 +420,128 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     o.castShadow = false;
     letters[+m[1]] = o;
   });
-  const busA = piece('Bus_A', -6, 5.2), busB = piece('Bus_B', 9, 15.1);
+  // The buses: an old Metromini-style one of the build's, and the BRT, its
+  // livery turned from Manaus orange to Jakarta blue.
+  const busA = piece('Bus_A', -6, 5.2);
+  const torino = fromKit('Torino');
+  let busB: THREE.Object3D | null = null;
+  const brtLamps: THREE.MeshStandardMaterial[] = [];
+  if (torino) {
+    busB = new THREE.Group();
+    torino.rotation.y = Math.PI / 2;
+    busB.add(torino);
+    busB.position.set(-17, 0, 15.1);
+    torino.traverse((o: any) => {
+      if (!o.isMesh) return;
+      o.castShadow = o.receiveShadow = true;
+      const m = o.material as THREE.MeshStandardMaterial;
+      if (/lataria|chapa/i.test(m.name)) {
+        m.onBeforeCompile = (sh) => {
+          sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+            {
+              // Orange to blue: the saturated warm paint only, the white and the logos left.
+              vec3 cc = diffuseColor.rgb;
+              float sat = max(cc.r, max(cc.g, cc.b)) - min(cc.r, min(cc.g, cc.b));
+              float warm = smoothstep(0.25, 0.5, sat) * step(cc.b * 1.6, cc.r);
+              diffuseColor.rgb = mix(cc, vec3(cc.b, cc.g * 0.55 + cc.b * 0.2, cc.r) * vec3(0.55, 0.8, 1.15), warm);
+            }`);
+        };
+        m.customProgramCacheKey = () => 'brt-blue';
+      }
+      if (/_on$|luzes|itinerario_on/i.test(m.name)) brtLamps.push(m);
+    });
+    scene.add(busB);
+  }
+  // The carts: the lumpia cart, four of them along the pavement.
   const CARTS: [number, number][] = [[-22, -10.3], [-6, -10.3], [10, -10.3], [26, -10.3]];
-  CARTS.forEach(([x, z], k) => piece(`Gerobak_${k}`, x, z, 0, 0.16));
+  const lumpia = fromKit('Lumpia');
+  const cartBulbs: THREE.MeshStandardMaterial[] = [];
+  if (lumpia) {
+    lumpia.traverse((o: any) => {
+      if (!o.isMesh) return;
+      o.castShadow = o.receiveShadow = true;
+      const m = o.material as THREE.MeshStandardMaterial;
+      if (/bulb/i.test(m.name) && !cartBulbs.includes(m)) cartBulbs.push(m);
+    });
+    CARTS.forEach(([x, z], k) => {
+      const c = k ? lumpia.clone() : lumpia;
+      c.position.set(x, 0.16, z);
+      c.rotation.y = -Math.PI / 2 + (hash(k * 2.7) - 0.5) * 0.2;
+      scene.add(c);
+    });
+  }
+  // Avanzas parked at the kerb, their hazards on.
+  const avanza = fromKit('Avanza');
+  const hazards: THREE.MeshStandardMaterial[] = [];
+  if (avanza) {
+    [[17.5, -6.55, 0x0c0c0e], [33.5, -6.6, 0xa8aaae], [-15, -6.6, 0x6a1a1a]].forEach(([x, z, paint], i) => {
+      const car = i ? cloneSkinned(avanza) : avanza;
+      car.traverse((o: any) => {
+        if (!o.isMesh) return;
+        o.castShadow = o.receiveShadow = true;
+        const m = (o.material as THREE.MeshStandardMaterial).clone();
+        if (/^body/i.test(m.name)) { m.color.set(paint); m.roughness = 0.3; m.metalness = 0.6; }
+        if (/^orange/i.test(m.name)) hazards.push(m);
+        o.material = m;
+      });
+      car.position.set(x, 0, z);
+      car.rotation.y = -Math.PI / 2 + (hash(i * 4.1) - 0.5) * 0.05;
+      scene.add(car);
+    });
+  }
+  // The skyline: lit towers behind the shophouses, and the towers of Jakarta
+  // all round, far off, none nearer than 450 m.
+  const skyline = fromKit('Skyline');
+  if (skyline) {
+    skyline.position.set(-60, 0, -520);
+    skyline.traverse((o: any) => {
+      if (!o.isMesh) return;
+      o.userData.far = true;
+      const m = o.material as THREE.MeshStandardMaterial;
+      m.fog = true;
+      m.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', `#ifdef USE_FOG
+          float fdK = vFogDepth * fogDensity * 0.18;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0 - exp(-fdK * fdK));
+          #endif`);
+      };
+      m.customProgramCacheKey = () => 'skyline-fog';
+    });
+    scene.add(skyline);
+  }
+  const towerUni = { uLit: { value: 0.2 }, uBeat: { value: 0 }, uTime: { value: 0 }, uWarm: { value: new THREE.Color(1, 0.7, 0.4) }, uCool: { value: new THREE.Color(0.7, 0.85, 1) }, uFog: { value: new THREE.Color() }, uFogD: { value: 0.006 } };
+  const avia: THREE.Vector3[] = [];
+  const jak = fromKit('Jakarta');
+  if (jak) {
+    jak.traverse((o: any) => {
+      if (!o.isMesh) return;
+      const g = (o.geometry as THREE.BufferGeometry).index ? (o.geometry as THREE.BufferGeometry).toNonIndexed() : (o.geometry as THREE.BufferGeometry);
+      o.updateMatrixWorld(true);
+      const p = g.attributes.position, v = new THREE.Vector3(), keep: number[] = [];
+      const tri = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+      const roofs = new Map<string, THREE.Vector3>();
+      for (let i = 0; i < p.count; i += 3) {
+        for (let k = 0; k < 3; k++) tri[k].fromBufferAttribute(p, i + k).applyMatrix4(o.matrixWorld);
+        v.copy(tri[0]).add(tri[1]).add(tri[2]).multiplyScalar(1 / 3);
+        // Clear of the scene, and of the skyline behind the shophouses.
+        if (Math.hypot(v.x, v.z) < 450 || (v.z < -300 && v.z > -760 && Math.abs(v.x + 60) < 620)) continue;
+        for (const q of tri) keep.push(q.x, q.y, q.z);
+        // A red light on the roof of each tall one.
+        const up = new THREE.Vector3().subVectors(tri[1], tri[0]).cross(new THREE.Vector3().subVectors(tri[2], tri[0]));
+        if (v.y > 110 && Math.abs(up.normalize().y) > 0.9) roofs.set(`${Math.round(v.x / 30)},${Math.round(v.z / 30)}`, v.clone().setY(v.y + 2));
+      }
+      avia.push(...roofs.values());
+      const ng = new THREE.BufferGeometry();
+      ng.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
+      const mesh = new THREE.Mesh(ng, new THREE.ShaderMaterial({ uniforms: towerUni, vertexShader: towerVertex, fragmentShader: towerFragment }));
+      mesh.frustumCulled = false;
+      mesh.userData.far = true;
+      scene.add(mesh);
+    });
+  }
+  const aviaGeo = new THREE.BufferGeometry().setFromPoints(avia);
+  const aviaMat = new THREE.PointsMaterial({ color: 0xff2010, size: 6, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  scene.add(new THREE.Points(aviaGeo, aviaMat));
   piece('Ruko', 0, -11.2);
   // More rows: across the road further on, and behind the terminal facing it.
   const rukoSrc = byName(scene, 'Ruko')?.parent;
@@ -395,6 +559,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   // Far off, the haze takes a third as much of it, and its facade is lit.
   const stadMats: THREE.MeshStandardMaterial[] = [];
   stadion?.traverse((o: any) => {
+    if (o.isMesh) o.userData.far = true;
     if (!o.isMesh || !(o.material as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
     const m = (o.material as THREE.MeshStandardMaterial).clone();
     m.onBeforeCompile = (sh) => {
@@ -546,17 +711,18 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     return p;
   });
   // The buses' headlamps: glows and a beam down the bay.
-  const heads = [busA, busB].flatMap((b) => (b ? [-0.8, 0.8].map((zz) => {
+  const nose = (b: THREE.Object3D | null) => (b === busA ? -4.4 : -6.15);
+  const heads = [busA, busB].flatMap((b) => (b ? [-0.85, 0.85].map((zz) => {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    s.position.set(-4.4, 0.8, zz);
+    s.position.set(nose(b), b === busA ? 0.8 : 0.75, zz);
     s.scale.setScalar(0.7);
     b.add(s);
     return s;
   }) : []));
   const headBeams = [busA, busB].map((b) => {
     const s = new THREE.SpotLight(0xfff4e0, 0, 40, 0.45, 0.6, 1.4);
-    s.position.set(-4.5, 0.85, 0);
-    s.target.position.set(-20, 0, 0);
+    s.position.set(nose(b) - 0.1, 0.85, 0);
+    s.target.position.set(-24, 0, 0);
     b?.add(s, s.target);
     return s;
   });
@@ -631,7 +797,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const rain = makeRain(9000);
   scene.add(rain.lines);
   const skyUni = { uTop: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() }, uFlash: { value: new THREE.Color() }, uTime: { value: 0 } };
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({ uniforms: skyUni, vertexShader: skyVertex, fragmentShader: skyFragment, side: THREE.BackSide, depthWrite: false, fog: false }));
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 16), new THREE.ShaderMaterial({ uniforms: skyUni, vertexShader: skyVertex, fragmentShader: skyFragment, side: THREE.BackSide, depthWrite: false, fog: false }));
   sky.renderOrder = -1;
   scene.add(sky);
   scene.background = new THREE.Color(0x120c08);
@@ -641,7 +807,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   scene.add(bolts.group);
   const boltPts = Array.from({ length: 31 }, () => new THREE.Vector3());
 
-  const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 2000);
+  const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 6000);
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.5, 0.8);
   const cinema = new Cinema(scene, camera);
   cinema.collectGlows();
@@ -718,6 +884,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       for (const s of heads) { (s.material as THREE.SpriteMaterial).color.setRGB(1, 0.95, 0.85).multiplyScalar(shown(u, 'buses') ? 0.5 + beam : 0); s.scale.setScalar(0.6 + beam * 0.6); }
       for (const s of headBeams) s.intensity = shown(u, 'buses') ? 20 + beam * 60 : 0;
       for (const m of emissive.get('Headlamp') ?? []) { m.emissive.setRGB(1, 0.95, 0.85); m.emissiveIntensity = shown(u, 'buses') ? 1 + beam * 2 : 0; }
+      for (const m of brtLamps) { m.emissive.setRGB(1, 0.85, 0.5); m.emissiveIntensity = shown(u, 'buses') ? 1.2 + beam : 0; }
       for (const m of emissive.get('Taillamp') ?? []) { m.emissive.setRGB(1, 0.05, 0.02); m.emissiveIntensity = shown(u, 'buses') ? 1.2 : 0; }
 
       // The carts: their lamps, the flames, the steam.
@@ -725,6 +892,9 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       puff *= Math.exp(-wdt * 3);
       if (kinds.CART) { const k = kinds.CART.uniforms; k.uColor.value.copy(col.carts); k.uLevel.value = shown(u, 'carts') ? 0.8 + Math.min(1, cv) * 0.5 : 0.03; k.uKick.value = kick; }
       cartLights.forEach((p, i) => { p.color.copy(col.carts); p.intensity = shown(u, 'carts') ? (12 + Math.min(1, cv) * 8) * (0.85 + 0.15 * Math.sin(now * 13 + i * 2)) : 0; });
+      for (const m of cartBulbs) { m.emissive.copy(col.carts); m.emissiveIntensity = shown(u, 'carts') ? (2.5 + Math.min(1, cv) * 1.5) * (0.85 + 0.15 * Math.sin(now * 13)) * (1 + kick * 0.5) : 0; }
+      // The Avanzas' hazards, on the beat.
+      for (const m of hazards) { m.emissive.setRGB(1, 0.45, 0.05); m.emissiveIntensity = (beatF % 1) < 0.5 ? 2.5 : 0; }
       steam.uTime.value = now;
       steam.uColor.value.copy(col.carts).lerp(new THREE.Color(1, 1, 1), 0.6);
       steam.uLevel.value = shown(u, 'carts') ? 0.5 + Math.min(1, cv) * 0.5 + puff : 0;
@@ -812,6 +982,15 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       const dance = shown(u, 'crowd') ? react(u, 'crowd') : 0;
       for (const m of crowd) { m.g.visible = shown(u, 'crowd'); animateActor(m, wdt, beatF, dance); }
       if (rat) rat.position.x = 2.4 + ((now * 0.6) % 30) - (((now * 0.6) % 30) > 15 ? 30 : 0);
+
+      // The city: its windows, a few changing on the beat; the red lights on the roofs.
+      const kyv = shown(u, 'city') ? react(u, 'city') : 0;
+      towerUni.uLit.value = shown(u, 'city') ? 0.08 + kyv * 0.35 : 0;
+      towerUni.uBeat.value = beatF;
+      towerUni.uWarm.value.copy(col.lamps).lerp(new THREE.Color(1, 0.8, 0.55), 0.5);
+      towerUni.uFog.value.copy(col.haze);
+      towerUni.uFogD.value = fog.density;
+      aviaMat.color.setRGB(1, 0.08, 0.04).multiplyScalar(shown(u, 'city') ? ((beatF % 2) < 0.35 ? 1.4 : 0.15) : 0);
 
       // The air: heavy, warm; the sky low and orange.
       fog.color.copy(col.haze);
@@ -925,6 +1104,7 @@ export const tropis: ShaderDef = {
     { id: 'lightning', name: 'Storm', description: 'Lightning out over the sea, the cloud flashing, on the hard hits; not more than one in six seconds.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#e0e0ff' },
     { id: 'rain', name: 'Rain', description: 'How hard it rains; the asphalt goes wet and ripples. More with the hats.', defaultBand: 'high', defaultAmount: 0.5, defaultLevel: 0.35, canHide: true, defaultVisible: true },
     { id: 'crowd', name: 'People', description: 'Night people at the bakso cart, the bus shelter and a platform: from standing to swaying and nodding with the beat.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.35, canHide: true, defaultVisible: true },
+    { id: 'city', name: 'City', description: 'Jakarta\'s towers all round, far off: how many windows are lit; a few change on every beat, and the red lights on the roofs blink with it.', defaultBand: 'low', defaultAmount: 0.3, defaultLevel: 0.4, canHide: true, defaultVisible: true },
     { id: 'haze', name: 'Humidity', description: 'The heavy air: its colour and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.35, canHide: true, defaultVisible: true, defaultColor: '#1a120a' },
     ...cinemaElements(),
     { id: 'grade', name: 'Grade', description: 'Colour, Cold (drained, blue in the shadows), or Noir (black and white, hard).', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0, canHide: false, defaultVisible: true, options: GRADES },

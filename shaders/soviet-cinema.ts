@@ -134,7 +134,8 @@ export class Cinema {
     this.glows = [];
     this.scene.traverse((o: any) => {
       const m = o.material as THREE.Material | undefined;
-      if (o.isSprite || o.isPoints || o.isLine || (m && (m.blending === THREE.AdditiveBlending || m.transparent))) this.glows.push(o);
+      // And anything marked far (a skyline kilometres off), whose depth the occlusion pass misreads as a crease.
+      if (o.isSprite || o.isPoints || o.isLine || o.userData.far || (m && (m.blending === THREE.AdditiveBlending || m.transparent))) this.glows.push(o);
     });
   }
 
