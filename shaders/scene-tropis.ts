@@ -64,13 +64,21 @@ void main(){
   } else {
     c = pow(aces(max(raw, 0.0) * 1.25), vec3(1.0 / 2.2));
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    // Punchy, then flat: four bands of light, the colour kept.
+    // Punchy, then the film's colours: each tone pulled toward its place on
+    // a map from indigo through purple and hot pink to yellow, the thing's own
+    // colour kept in part.
     c = clamp(mix(vec3(l), c, 1.7), 0.0, 1.0);
+    vec3 gm = l < 0.3 ? mix(vec3(0.07, 0.04, 0.22), vec3(0.36, 0.1, 0.55), l / 0.3)
+            : l < 0.6 ? mix(vec3(0.36, 0.1, 0.55), vec3(1.0, 0.24, 0.55), (l - 0.3) / 0.3)
+            : l < 0.85 ? mix(vec3(1.0, 0.24, 0.55), vec3(1.0, 0.82, 0.28), (l - 0.6) / 0.25)
+            : mix(vec3(1.0, 0.82, 0.28), vec3(1.0, 0.97, 0.88), (l - 0.85) / 0.15);
+    float own = clamp((max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) * 1.6, 0.0, 1.0);
+    c = mix(c, gm * (0.7 + 0.6 * l), 0.42 * (1.0 - own * 0.55));
     float band = (floor(l * 4.0) + smoothstep(0.82, 1.0, fract(l * 4.0))) / 4.0;
     c *= (band + 0.06) / (l + 0.06);
     // The shadows keep the colour of the thing, pushed to violet, and never
     // fall to black: a red car is a deep red-violet, not a dark blob.
-    vec3 sh = max(c * vec3(0.62, 0.46, 0.95) * 1.6, vec3(0.08, 0.06, 0.17));
+    vec3 sh = max(c * vec3(0.6, 0.4, 1.0) * 1.6, vec3(0.07, 0.04, 0.2));
     c = mix(sh, c, smoothstep(0.0, 0.25, band));
     // Halftone: dots on a 45-degree screen, bigger the darker.
     float cell = max(3.0, iResolution.y / 270.0);
@@ -1294,6 +1302,9 @@ export const tropis: ShaderDef = {
   imageShader: comicImage(imageHead),
   scene: { url: 'scenes/tropis.glb', setup: setupTropis },
   palettes: [
+    { name: 'Spider-Verse', colors: { rim: '#ff2a8a', neon: '#ff2a6a', tubes: '#6affe6', signs: '#fff0fa', buses: '#ffe2a8', carts: '#ffb03a', lamps: '#ff8a2a', tugu: '#ffb070', stadium: '#bff4ff', lightning: '#9ef0ff', ticker: '#ff2a6a', haze: '#2a0c44' } },
+    { name: 'Miles', colors: { rim: '#2a9aff', neon: '#ff1a2a', tubes: '#9ad8ff', signs: '#ffffff', buses: '#ffe8d0', carts: '#ff6a2a', lamps: '#ff3a2a', tugu: '#ff5a3a', stadium: '#d0e8ff', lightning: '#5ab0ff', ticker: '#ff1a2a', haze: '#0a0818' } },
+    { name: 'Gwen', colors: { rim: '#5affd8', neon: '#ff6ac0', tubes: '#ffffff', signs: '#ffe8f6', buses: '#fff4fa', carts: '#ffb0d8', lamps: '#ffc2e0', tugu: '#ffffff', stadium: '#e8fffa', lightning: '#ffffff', ticker: '#ff6ac0', haze: '#1a2a3a' } },
     { name: 'Sodium', colors: { rim: '#ff3399', neon: '#ff2a1a', tubes: '#d8ffe8', signs: '#fff2d0', buses: '#ffe0b0', carts: '#ffb060', lamps: '#ff9a3a', tugu: '#ffd8a0', stadium: '#e8f0ff', lightning: '#e0e0ff', ticker: '#ff8a1a', haze: '#1a120a' } },
     { name: 'Monsoon', colors: { rim: '#ff4ab0', neon: '#ff3a4a', tubes: '#c8f0ff', signs: '#e8f4ff', buses: '#d8e8ff', carts: '#ffc080', lamps: '#ffb060', tugu: '#d0e0ff', stadium: '#ffffff', lightning: '#ffffff', ticker: '#ffa030', haze: '#0c1216' } },
     { name: 'Merdeka', colors: { rim: '#ff2050', neon: '#ff1010', tubes: '#ffffff', signs: '#ffffff', buses: '#fff0e0', carts: '#ffd0a0', lamps: '#ffb878', tugu: '#ffffff', stadium: '#ffffff', lightning: '#ffe0e0', ticker: '#ff2020', haze: '#160808' } },
@@ -1302,24 +1313,24 @@ export const tropis: ShaderDef = {
   ],
   elements: [
     { id: 'view', name: 'View', description: 'Peron: down the platform to the neon. Warung: at the bakso cart. Tugu: up at the monument, the stadium beyond. Jalan: low over the wet road. Atas: a crane over the terminal. Kota: up across the road at the packed city.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / VIEWS.length, canHide: false, defaultVisible: true, options: VIEWS },
-    { id: 'tubes', name: 'Tube Lights', description: 'The canopies\' tube lights: buzzing, a few dead or dying; a pulse runs down the platforms on the beat, and the kick lights them all.', defaultBand: 'low', defaultAmount: 0.5, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#d8ffe8' },
-    { id: 'neon', name: 'Neon Sign', description: 'TERMINAL BLOK M in red neon: it flares on the hard kicks; some letters dead, some dying.', defaultBand: 'sig1', defaultAmount: 0.5, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff2a1a' },
-    { id: 'ticker', name: 'LED Board', description: 'The announcements over the ticket windows, in formal Indonesian, scrolling faster with the music.', defaultBand: 'mid', defaultAmount: 0.4, defaultLevel: 0.4, canHide: true, defaultVisible: true, defaultColor: '#ff8a1a' },
-    { id: 'signs', name: 'Shop Signs', description: 'The shophouses\' lightboxes, the spectrum across the row, low on the left.', defaultBand: 'none', defaultAmount: 0.4, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#fff2d0' },
+    { id: 'tubes', name: 'Tube Lights', description: 'The canopies\' tube lights: buzzing, a few dead or dying; a pulse runs down the platforms on the beat, and the kick lights them all.', defaultBand: 'low', defaultAmount: 0.5, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#6affe6' },
+    { id: 'neon', name: 'Neon Sign', description: 'TERMINAL BLOK M in red neon: it flares on the hard kicks; some letters dead, some dying.', defaultBand: 'sig1', defaultAmount: 0.5, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff2a6a' },
+    { id: 'ticker', name: 'LED Board', description: 'The announcements over the ticket windows, in formal Indonesian, scrolling faster with the music.', defaultBand: 'mid', defaultAmount: 0.4, defaultLevel: 0.4, canHide: true, defaultVisible: true, defaultColor: '#ff2a6a' },
+    { id: 'signs', name: 'Shop Signs', description: 'The shophouses\' lightboxes, the spectrum across the row, low on the left.', defaultBand: 'none', defaultAmount: 0.4, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#fff0fa' },
     { id: 'meter', name: 'Window Meter', description: 'The shophouses\' upper windows as a spectrum analyser, lit from the ground up.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0, canHide: true, defaultVisible: true },
-    { id: 'buses', name: 'Buses', description: 'The last minibuses, lit inside, breathing with the low end; full beam on the hard kicks.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#ffe0b0' },
-    { id: 'carts', name: 'Food Carts', description: 'The gerobak: their lamps, their flames, the steam, which puffs on the kick.', defaultBand: 'mid', defaultAmount: 0.3, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ffb060' },
-    { id: 'lamps', name: 'Sodium Lamps', description: 'The street lamps along the road, stuttering.', defaultBand: 'mid', defaultAmount: 0.3, defaultLevel: 0.65, canHide: true, defaultVisible: true, defaultColor: '#ff9a3a' },
+    { id: 'buses', name: 'Buses', description: 'The last minibuses, lit inside, breathing with the low end; full beam on the hard kicks.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#ffe2a8' },
+    { id: 'carts', name: 'Food Carts', description: 'The gerobak: their lamps, their flames, the steam, which puffs on the kick.', defaultBand: 'mid', defaultAmount: 0.3, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ffb03a' },
+    { id: 'lamps', name: 'Sodium Lamps', description: 'The street lamps along the road, stuttering.', defaultBand: 'mid', defaultAmount: 0.3, defaultLevel: 0.65, canHide: true, defaultVisible: true, defaultColor: '#ff8a2a' },
     { id: 'moths', name: 'Moths', description: 'Moths round the lamps, faster with the hats.', defaultBand: 'high', defaultAmount: 0.6, defaultLevel: 0.4, canHide: true, defaultVisible: true },
-    { id: 'tugu', name: 'Monument', description: 'The uplights on the farmer-soldier and the mother at the roundabout, breathing with the low end.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ffd8a0' },
-    { id: 'stadium', name: 'Stadium', description: 'The ring roof\'s floodlights, lighting the wet sky, for the full sections (the signal past 0.65, held a second and a half).', defaultBand: 'mid', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#e8f0ff' },
-    { id: 'lightning', name: 'Storm', description: 'Lightning out over the sea, the cloud flashing, on the hard hits; not more than one in six seconds.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#e0e0ff' },
+    { id: 'tugu', name: 'Monument', description: 'The uplights on the farmer-soldier and the mother at the roundabout, breathing with the low end.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ffb070' },
+    { id: 'stadium', name: 'Stadium', description: 'The ring roof\'s floodlights, lighting the wet sky, for the full sections (the signal past 0.65, held a second and a half).', defaultBand: 'mid', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#bff4ff' },
+    { id: 'lightning', name: 'Storm', description: 'Lightning out over the sea, the cloud flashing, on the hard hits; not more than one in six seconds.', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true, defaultColor: '#9ef0ff' },
     { id: 'rain', name: 'Rain', description: 'How hard it rains; the asphalt goes wet and ripples. More with the hats.', defaultBand: 'high', defaultAmount: 0.5, defaultLevel: 0.35, canHide: true, defaultVisible: true },
     { id: 'crowd', name: 'People', description: 'Night people at the bakso cart, the bus shelter and a platform: from standing to swaying and nodding with the beat.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.35, canHide: true, defaultVisible: true },
     { id: 'city', name: 'City', description: 'Jakarta\'s towers all round, far off: how many windows are lit; a few change on every beat, and the red lights on the roofs blink with it.', defaultBand: 'low', defaultAmount: 0.3, defaultLevel: 0.4, canHide: true, defaultVisible: true },
-    { id: 'haze', name: 'Humidity', description: 'The heavy air: its colour and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.35, canHide: true, defaultVisible: true, defaultColor: '#1a120a' },
+    { id: 'haze', name: 'Humidity', description: 'The heavy air: its colour and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.35, canHide: true, defaultVisible: true, defaultColor: '#2a0c44' },
     ...cinemaElements(),
-    { id: 'rim', name: 'Rim Light', description: 'The people, the cars and the buses edged in light, this colour on one side and its opposite on the other, as in a Spider-Verse frame; a little brighter on the beat.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff3399' },
+    { id: 'rim', name: 'Rim Light', description: 'The people, the cars and the buses edged in light, this colour on one side and its opposite on the other, as in a Spider-Verse frame; a little brighter on the beat.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff2a8a' },
     { id: 'twos', name: 'On Twos', description: 'Drawn animation\'s stepped motion: the camera, the people, the rain and the rest move only 8 to 16 times a second (12 in the middle), the hits still on every frame. Hide it for smooth motion.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'hatch', name: 'Hatching', description: 'Ink hatching across the shadows of what is near, cross-hatched in the darkest.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'ink', name: 'Ink', description: 'How heavy the comic\'s ink lines are.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
