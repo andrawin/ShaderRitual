@@ -437,7 +437,11 @@ changes (another network), add the app again from the new address.
   occlusion baked in Blender by `tools/build-control.py`, with Poly Haven
   materials (CC0: painted plaster, Soviet floor tiles, painted concrete floor,
   concrete), packed by `tools/prep-control.mjs`. The annunciators' labels are
-  set in DejaVu Sans.
+  set in DejaVu Sans. The operators, scientists with machine guns for heads,
+  are an original character made from code by `tools/build-operators.py`
+  (body, lab coat, three guns, rig and animation), with Poly Haven materials
+  (CC0: cotton jersey, denim, leather, ash veneer), packed by
+  `tools/prep-operators.mjs`.
 - **Neapolis** uses six models from Sketchfab, all licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/):
   "[Neapolis Greek Walls](https://sketchfab.com/3d-models/neapolis-greek-walls-734c2106e82840e7a79e7a4a6d806238)" by [artfletch](https://sketchfab.com/artfletch);

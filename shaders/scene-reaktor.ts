@@ -4,11 +4,14 @@
  *
  * The room is modelled and its occlusion baked in Blender by
  * tools/build-control.py, textured with Poly Haven materials (CC0), packed by
- * tools/prep-control.mjs.
+ * tools/prep-control.mjs. The operators - scientists with machine guns for
+ * heads - are made from scratch by tools/build-operators.py.
  */
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { loadSceneGLB } from '../scene-loader';
 import type { SceneRuntime, ShaderDef } from '../types';
 import { hash, imageHead, linColour, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import { byName, cinemaElements, feedAudio, glowTexture, sovietImage, weathered } from './soviet-kit';
@@ -198,7 +201,12 @@ void main(){
   gl_FragColor = vec4(mix(c, uFog, f), 1.0);
 }`;
 
-function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer): SceneRuntime {
+/** The operators' file: one rig, three guns (Gun_A..C), Idle, Sway and Nod. */
+const SHIRTS = [0x2e8c84, 0xb08a3a, 0x4a6aa8];
+const TROUSERS = [0x5a5854, 0x3a3e48, 0x4a4238];
+
+async function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
+  const crewRoot = await loadSceneGLB('scenes/operators.glb').catch(() => null);
   const scene = new THREE.Scene();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -235,6 +243,57 @@ function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Scen
     }
   });
   scene.add(root);
+  // The chairs back from the consoles: the operators stand to work.
+  const chairs = byName(root, 'Chairs');
+  if (chairs) chairs.position.z += 0.9;
+
+  // The operators: one at each console, each its own gun, shirt and trousers.
+  type Op = { g: THREE.Object3D; mixer: THREE.AnimationMixer; idle: THREE.AnimationAction; sway: THREE.AnimationAction; nod: THREE.AnimationAction; muzzle: THREE.Object3D | null; off: number };
+  const crew: Op[] = [];
+  const clips = ((crewRoot as any)?.animations || []) as THREE.AnimationClip[];
+  const clip = (n: string) => clips.find((c) => c.name === n);
+  const src = crewRoot ? byName(crewRoot, 'Operator') : null;
+  if (src && clip('Idle')) {
+    const sway = THREE.AnimationUtils.makeClipAdditive(clip('Sway')!.clone(), 0, undefined, 24);
+    const nod = THREE.AnimationUtils.makeClipAdditive(clip('Nod')!.clone(), 22, undefined, 24);
+    // Desks in Blender's terms (x, y, turn); each operator 0.65 m in front of one.
+    [[-3.6, 2.4, -0.22], [0, 2.9, 0], [3.6, 2.4, 0.22]].forEach(([dx, dy, a], i) => {
+      const o = cloneSkinned(src);
+      const gun = 'ABC'[i];
+      let muzzle: THREE.Object3D | null = null;
+      o.traverse((m: any) => {
+        const gm = /^Gun_([ABC])$/.exec(m.name);
+        if (gm) m.visible = gm[1] === gun;
+        if (m.name === `Muzzle_${gun}`) muzzle = m;
+        if (!m.isMesh) return;
+        m.castShadow = m.receiveShadow = true;
+        m.frustumCulled = false;
+        const mat = (m.material as THREE.MeshStandardMaterial).clone();
+        if (/^Shirt/.test(mat.name)) mat.color.set(SHIRTS[i]);
+        if (/^Trousers/.test(mat.name)) mat.color.set(TROUSERS[i]);
+        if (/^Coat/.test(mat.name)) mat.color.multiplyScalar(0.92 + i * 0.04);
+        m.material = mat;
+      });
+      const x = dx + 0.65 * Math.sin(a), y = dy - 0.65 * Math.cos(a);
+      o.position.set(x, 0, -y);
+      o.rotation.y = Math.PI + a;
+      scene.add(o);
+      const mixer = new THREE.AnimationMixer(o);
+      const idle = mixer.clipAction(clip('Idle')!), sw = mixer.clipAction(sway), nd = mixer.clipAction(nod);
+      sw.blendMode = nd.blendMode = THREE.AdditiveAnimationBlendMode;
+      for (const act of [idle, sw, nd]) act.play();
+      sw.timeScale = nd.timeScale = 0;
+      idle.time = i * 1.37;
+      crew.push({ g: o, mixer, idle, sway: sw, nod: nd, muzzle, off: (hash(i * 2.3) - 0.5) * 0.15 });
+    });
+  }
+  // Muzzle flashes, for the kick.
+  const flashMat = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffc070, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  const flashes = crew.map(() => { const s = new THREE.Sprite(flashMat.clone()); s.visible = false; scene.add(s); return { s, t: -9 }; });
+  const flashLight = new THREE.PointLight(0xffa040, 0, 8, 2);
+  scene.add(flashLight);
+  const fireGate = makeGate(0.85, 0.04);
+  let fireRises = 0;
 
   // Beacons: a red light turning in each, with its beam.
   const beacons = [0, 1, 2, 3, 4].map((k) => {
@@ -354,6 +413,40 @@ function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Scen
       set('Fluoro', lightLvl, cL);
       set('CapGlow', lvl('hall'), cH);
 
+      // The operators work; with the music they sway and nod (the muzzles dip).
+      const dv0 = shown(u, 'crew') ? react(u, 'crew') : 0;
+      for (const op of crew) {
+        op.g.visible = shown(u, 'crew');
+        const b = beatF + op.off;
+        op.sway.setEffectiveWeight(Math.min(1, dv0));
+        op.nod.setEffectiveWeight(Math.min(1, dv0 * 1.1));
+        op.sway.time = (((b % 4) + 4) % 4) / 4 * op.sway.getClip().duration;
+        op.nod.time = (((b % 2) + 2) % 2) / 2 * op.nod.getClip().duration;
+        op.mixer.update(dt);
+      }
+      // Gunfire on the hard kicks: one of them, a flash at the muzzle.
+      const gv = shown(u, 'gunfire') ? react(u, 'gunfire') : 0;
+      fireGate.update(gv);
+      if (fireGate.rises !== fireRises && crew.length) {
+        fireRises = fireGate.rises;
+        const k = Math.floor(Math.random() * crew.length);
+        flashes[k].t = now;
+      }
+      let fl = 0;
+      flashes.forEach((f, i) => {
+        const age = now - f.t;
+        const m = crew[i].muzzle;
+        f.s.visible = age < 0.09 && !!m && crew[i].g.visible;
+        if (f.s.visible && m) {
+          m.getWorldPosition(f.s.position);
+          f.s.scale.setScalar(0.35 + Math.random() * 0.25);
+          (f.s.material as THREE.SpriteMaterial).color.setRGB(1, 0.75, 0.4).multiplyScalar(3);
+          flashLight.position.copy(f.s.position);
+          fl = Math.max(fl, 1 - age / 0.09);
+        }
+      });
+      flashLight.intensity = fl * 40;
+
       // Ceiling spots follow the panels; on the trip they mostly fail.
       ceiling.forEach((s, i) => {
         const f = 0.9 + 0.1 * Math.sin(now * 50 + i) * (hash(Math.floor(now * 9) + i) > 0.9 ? 3 : 0);
@@ -412,7 +505,7 @@ function setupReaktor(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Scen
       else if (view === 3) { const a = 0.7 + Math.sin(t * 0.04 + orbit) * 0.25; camera.position.set(Math.sin(a) * 9 * dd, 3.9 + hgt * 0.3, 1.5 + Math.cos(a) * 5 * dd); look.set(0, 1.4, -3.5); }
       else if (view === 4) { camera.position.set(-9.2, 1.95 + hgt * 0.4, 0.2 + Math.sin(t * 0.05) * 0.8); look.set(-25, -1.6, -1 + Math.sin(t * 0.04) * 3); }
       else if (view === 5) { camera.position.set(Math.sin(t * 0.05 + orbit) * 6.5, 1.7 + hgt * 0.5, -3.4 * dd); look.set(Math.sin(t * 0.05 + orbit) * 6.5 * 0.8, 2.2, -6.5); }
-      else { camera.position.set(0.55 + Math.sin(t * 0.11) * 0.08, 1.62 + hgt * 0.5, -1.2 + 0.6 * (dd - 1)); look.set(0.1, 2.0, -6.5); }
+      else { camera.position.set(1.05 + Math.sin(t * 0.11) * 0.08, 1.9 + hgt * 0.5, -1.15 + 0.6 * (dd - 1)); look.set(-0.2, 1.7, -6.5); } // over the middle operator's right shoulder
       camera.lookAt(look);
       camera.updateProjectionMatrix();
 
@@ -475,6 +568,8 @@ export const reaktor: ShaderDef = {
     { id: 'crt', name: 'Screens', description: 'The consoles\' CRTs: figures and the spectrum, in their phosphor colour.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.8, canHide: true, defaultVisible: true, defaultColor: '#5aff8a' },
     { id: 'beacons', name: 'Beacons', description: 'The red beacons turning on the board and the back wall; they flash on the kick.', defaultBand: 'sig1', defaultAmount: 0.5, defaultLevel: 0.2, canHide: true, defaultVisible: true, defaultColor: '#ff2010' },
     { id: 'hall', name: 'Reactor Hall', description: 'The blue from between the reactor\'s caps, through the window; up with the low end and the surges.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#3a7aff' },
+    { id: 'crew', name: 'Operators', description: 'The scientists at the consoles, machine guns for heads: from working to swaying and nodding with the beat (the muzzles dip). Hide to empty the room.', defaultBand: 'low', defaultAmount: 0.4, defaultLevel: 0.25, canHide: true, defaultVisible: true },
+    { id: 'gunfire', name: 'Gunfire', description: 'A muzzle flash from one of the operators\' heads on the hard kicks (past 0.85).', defaultBand: 'sig1', defaultAmount: 1.0, defaultLevel: 0, canHide: true, defaultVisible: true },
     { id: 'haze', name: 'Haze', description: 'The air: its colour and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.25, canHide: true, defaultVisible: true, defaultColor: '#0a0d10' },
     { id: 'dust', name: 'Dust', description: 'Dust hanging in the light.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.6, canHide: true, defaultVisible: true },
     ...cinemaElements(),

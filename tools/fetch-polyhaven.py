@@ -24,6 +24,8 @@ if '--soviet' in sys.argv:
     TEX_1K = TEX_1K + ['corrugated_iron_02', 'granite_wall', 'painted_metal_shutter', 'green_metal_rust', 'blue_metal_plate', 'concrete_floor_worn_001', 'painted_concrete']
     # The control room (tools/build-control.py).
     TEX_1K += ['metal_plate', 'painted_plaster_wall', 'floor_tiles_09', 'concrete_floor_painted']
+    # Reaktor's operators (tools/build-operators.py).
+    TEX_1K += ['cotton_jersey', 'denim_fabric_05', 'leather_white', 'ash_veneer']
     TEX_2K = []
 SKIES = ['kloofendal_48d_partly_cloudy_puresky', 'table_mountain_2_puresky', 'kloppenheim_07_puresky']
 
