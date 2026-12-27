@@ -422,36 +422,45 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   });
   // The buses: an old Metromini-style one of the build's, and the BRT, its
   // livery turned from Manaus orange to Jakarta blue.
-  const busA = piece('Bus_A', -6, 5.2);
+  // The buses: two of the BRT, one in each bay, each its own livery - the
+  // saturated warm paint of the model (Manaus orange) turned to Jakarta blue
+  // in one and Kopaja green in the other; the white and the logos left.
   const torino = fromKit('Torino');
-  let busB: THREE.Object3D | null = null;
   const brtLamps: THREE.MeshStandardMaterial[] = [];
-  if (torino) {
-    busB = new THREE.Group();
-    torino.rotation.y = Math.PI / 2;
-    busB.add(torino);
-    busB.position.set(-17, 0, 15.1);
-    torino.traverse((o: any) => {
+  const brt = (x: number, z: number, livery: THREE.Color, key: string) => {
+    if (!torino) return null;
+    const g = new THREE.Group();
+    const body = cloneSkinned(torino);
+    body.rotation.y = Math.PI / 2;
+    g.add(body);
+    g.position.set(x, 0, z);
+    body.traverse((o: any) => {
       if (!o.isMesh) return;
       o.castShadow = o.receiveShadow = true;
-      const m = o.material as THREE.MeshStandardMaterial;
+      const m = (o.material as THREE.MeshStandardMaterial).clone();
+      o.material = m;
       if (/lataria|chapa/i.test(m.name)) {
         m.onBeforeCompile = (sh) => {
-          sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+          sh.uniforms.uLivery = { value: livery };
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uLivery;')
+            .replace('#include <map_fragment>', `#include <map_fragment>
             {
-              // Orange to blue: the saturated warm paint only, the white and the logos left.
               vec3 cc = diffuseColor.rgb;
               float sat = max(cc.r, max(cc.g, cc.b)) - min(cc.r, min(cc.g, cc.b));
               float warm = smoothstep(0.25, 0.5, sat) * step(cc.b * 1.6, cc.r);
-              diffuseColor.rgb = mix(cc, vec3(cc.b, cc.g * 0.55 + cc.b * 0.2, cc.r) * vec3(0.55, 0.8, 1.15), warm);
+              float lum = dot(cc, vec3(0.3, 0.55, 0.15));
+              diffuseColor.rgb = mix(cc, uLivery * (0.6 + lum * 1.4), warm);
             }`);
         };
-        m.customProgramCacheKey = () => 'brt-blue';
+        m.customProgramCacheKey = () => `brt-${key}`;
       }
       if (/_on$|luzes|itinerario_on/i.test(m.name)) brtLamps.push(m);
     });
-    scene.add(busB);
-  }
+    scene.add(g);
+    return g;
+  };
+  const busA = brt(-8, 5.2, new THREE.Color(0.08, 0.36, 0.16), 'green');
+  const busB = brt(-17, 15.1, new THREE.Color(0.05, 0.16, 0.5), 'blue');
   // The carts: the lumpia cart, four of them along the pavement.
   const CARTS: [number, number][] = [[-22, -10.3], [-6, -10.3], [10, -10.3], [26, -10.3]];
   const lumpia = fromKit('Lumpia');
@@ -732,10 +741,10 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     return p;
   });
   // The buses' headlamps: glows and a beam down the bay.
-  const nose = (b: THREE.Object3D | null) => (b === busA ? -4.4 : -6.15);
+  const nose = (_b: THREE.Object3D | null) => -6.15;
   const heads = [busA, busB].flatMap((b) => (b ? [-0.85, 0.85].map((zz) => {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    s.position.set(nose(b), b === busA ? 0.8 : 0.75, zz);
+    s.position.set(nose(b), 0.75, zz);
     s.scale.setScalar(0.7);
     b.add(s);
     return s;

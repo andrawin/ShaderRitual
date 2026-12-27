@@ -14,10 +14,8 @@ night, not a map; everything here is made from code:
             hanging route signs in formal Indonesian; at its end the
             terminal building, TERMINAL BLOK M in neon (Neon_0..), the
             ticket windows lit (Loket)
-  Bus_A/B   old city minibuses, boxy, faded liveries, windows lit room by
-            room (BusWin), destination boards (Dest), head and tail lamps
-  Gerobak_0..3  food carts: painted wooden body, a glass case lit inside
-            (CartLamp), a tarp roof, the dish painted on the side
+  (The buses and food carts are Sketchfab models: tools/prep-tropis-kit.mjs.
+  bus() and gerobak() below are the first build's, kept but not exported.)
   Ruko      a row of shophouses: rolling shutters down, upper windows
             (Window cells, as the blocks'), balconies, shop signs as
             lightboxes (Lightbox), AC units and water tanks on the roofs
@@ -505,14 +503,13 @@ def palm(k, h):
 
 T = terminal()
 palms = [palm(k, h) for k, h in enumerate((9.5, 11.5, 8.0, 12.5))]
-buses = [bus('Bus_A', 'BusOrange', 'BusBlue', 'S 75  BLOK M – PASAR MINGGU'), bus('Bus_B', 'BusGreen', 'BusWhite', 'P 20  LEBAK BULUS – SENEN')]
-carts = [gerobak(k, d) for k, d in enumerate(('BAKSO MALANG', 'NASI GORENG', 'MIE AYAM', 'SATE MADURA'))]
 R = ruko(); H = halte(); G = tugu(); S = stadion()
 packed = [kampung('Kampung_A', 14, 1), kampung('Kampung_B', 12, 2), kampung('Kampung_C', 16, 3), rusun('Rusun_A', 12, 9, 4, 'C'), rusun('Rusun_B', 14, 7, 5, 'F')]
-for o in [T, *buses, *carts, R, H, G, S, *palms, *packed]: print(o.name, tris(o))
+for o in [T, R, H, G, S, *palms, *packed]: print(o.name, tris(o))
 bake_group([T, R, H], 1024 if QUICK else 2048, 'trm')
-bake_group(buses + carts + [G], 1024 if QUICK else 2048, 'veh')
+bake_group([G], 1024 if QUICK else 2048, 'veh')
 bake_group(packed, 1024 if QUICK else 2048, 'kmp')
 for o in bpy.data.objects:
     if o.type == 'MESH' and 'Col' in o.data.color_attributes: o.data.color_attributes.active_color = o.data.color_attributes['Col']
-export([T, *buses, *carts, R, H, G, S, *palms, *packed], f'{WORK}/tropis-raw.glb')
+# The buses and carts of the first build are replaced by Sketchfab models (tools/prep-tropis-kit.mjs).
+export([T, R, H, G, S, *palms, *packed], f'{WORK}/tropis-raw.glb')
