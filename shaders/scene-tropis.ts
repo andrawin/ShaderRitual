@@ -68,8 +68,10 @@ void main(){
     c = clamp(mix(vec3(l), c, 1.7), 0.0, 1.0);
     float band = (floor(l * 4.0) + smoothstep(0.82, 1.0, fract(l * 4.0))) / 4.0;
     c *= (band + 0.06) / (l + 0.06);
-    // The shadows printed in indigo, not black.
-    c = mix(vec3(0.09, 0.07, 0.2), c, smoothstep(0.0, 0.22, band));
+    // The shadows keep the colour of the thing, pushed to violet, and never
+    // fall to black: a red car is a deep red-violet, not a dark blob.
+    vec3 sh = max(c * vec3(0.62, 0.46, 0.95) * 1.6, vec3(0.08, 0.06, 0.17));
+    c = mix(sh, c, smoothstep(0.0, 0.25, band));
     // Halftone: dots on a 45-degree screen, bigger the darker.
     float cell = max(3.0, iResolution.y / 270.0);
     vec2 g = mat2(0.7071, -0.7071, 0.7071, 0.7071) * P / cell;
@@ -362,6 +364,28 @@ function tickerTexture() {
 
 /* -------------------------------- Scene -------------------------------- */
 
+/** Spider-Verse rims: magenta on one side, cyan on the other, and a little lift so a thing never sinks into the ink. */
+const rimUni = { uRimA: { value: new THREE.Color(1, 0.2, 0.6) }, uRimB: { value: new THREE.Color(0.2, 0.85, 1) }, uRimK: { value: 1 } };
+function rimify(m: THREE.MeshStandardMaterial, k: number, lift: number, key: string) {
+  const prior = m.onBeforeCompile.bind(m);
+  const priorKey = m.customProgramCacheKey.bind(m);
+  m.onBeforeCompile = (sh, r) => {
+    prior(sh, r);
+    Object.assign(sh.uniforms, rimUni);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uRimA;\nuniform vec3 uRimB;\nuniform float uRimK;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        {
+          vec3 nv = normalize(normal);
+          float rimF = pow(1.0 - clamp(dot(nv, normalize(vViewPosition)), 0.0, 1.0), 2.4);
+          vec3 rimC = mix(uRimA, uRimB, smoothstep(-0.25, 0.25, nv.x));
+          totalEmissiveRadiance += rimC * rimF * uRimK * ${k.toFixed(2)} + diffuseColor.rgb * ${lift.toFixed(3)};
+        }`);
+  };
+  m.customProgramCacheKey = () => `${priorKey()}|rim-${key}`;
+  m.needsUpdate = true;
+}
+
 async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
   const [cast, kit] = await Promise.all([loadCast().catch(() => null), loadSceneGLB('scenes/tropis-kit.glb').catch(() => null)]);
   const fromKit = (name: string) => { const o = kit ? byName(kit, name) : null; if (!o) return null; o.removeFromParent(); return o; };
@@ -538,6 +562,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         m.customProgramCacheKey = () => `brt-${key}`;
       }
       if (/_on$|luzes|itinerario_on/i.test(m.name)) brtLamps.push(m);
+      else rimify(m, 0.5, 0.04, 'bus');
     });
     scene.add(g);
     return g;
@@ -566,14 +591,16 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const avanza = fromKit('Avanza');
   const hazards: THREE.MeshStandardMaterial[] = [];
   if (avanza) {
-    [[17.5, -6.55, 0x0c0c0e], [33.5, -6.6, 0xa8aaae], [-15, -6.6, 0x6a1a1a]].forEach(([x, z, paint], i) => {
+    // A Blue Bird taxi blue, a red, a white: colours that hold their own in print.
+    [[17.5, -6.55, 0x3a9ae0], [33.5, -6.6, 0xe8e6dc], [-15, -6.6, 0xd82a2a]].forEach(([x, z, paint], i) => {
       const car = i ? cloneSkinned(avanza) : avanza;
       car.traverse((o: any) => {
         if (!o.isMesh) return;
         o.castShadow = o.receiveShadow = true;
         const m = (o.material as THREE.MeshStandardMaterial).clone();
-        if (/^body/i.test(m.name)) { m.color.set(paint); m.roughness = 0.3; m.metalness = 0.6; }
+        if (/^body/i.test(m.name)) { m.color.set(paint); m.roughness = 0.45; m.metalness = 0.15; }
         if (/^orange/i.test(m.name)) hazards.push(m);
+        if (/^(body|chrome|silver|black|gum|plate)/i.test(m.name)) rimify(m, 1.0, 0.08, 'car');
         o.material = m;
       });
       car.position.set(x, 0, z);
@@ -897,6 +924,12 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     if (!a) return;
     a.g.position.set(x, standHeight(scene, x, z), z);
     a.g.rotation.y = Math.atan2(fx - x, fz - z);
+    a.g.traverse((o: any) => {
+      if (!o.isMesh) return;
+      const m = (o.material as THREE.MeshStandardMaterial).clone();
+      rimify(m, 1.6, 0.12, 'cast');
+      o.material = m;
+    });
     scene.add(a.g);
     crowd.push(a);
   };
@@ -1116,6 +1149,12 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         banGeo.computeVertexNormals();
       }
 
+      // The rims: the element's colour on one side, its opposite on the other.
+      const rk = shown(u, 'rim') ? react(u, 'rim') : 0;
+      linColour(u.rim_color.value, rimUni.uRimA.value);
+      { const hsl = { h: 0, s: 0, l: 0 }; rimUni.uRimA.value.getHSL(hsl); rimUni.uRimB.value.setHSL((hsl.h + 0.45) % 1, hsl.s, Math.max(0.35, hsl.l)); }
+      rimUni.uRimK.value = rk * 1.6 * (1 + pulse * 0.3);
+
       // The people sway and nod; the rat runs off on the kick.
       const dance = shown(u, 'crowd') ? react(u, 'crowd') : 0;
       for (const m of crowd) { m.g.visible = shown(u, 'crowd'); if (stepNew) animateActor(m, stepDt, fps ? heldBeat : beatF, dance); }
@@ -1255,11 +1294,11 @@ export const tropis: ShaderDef = {
   imageShader: comicImage(imageHead),
   scene: { url: 'scenes/tropis.glb', setup: setupTropis },
   palettes: [
-    { name: 'Sodium', colors: { neon: '#ff2a1a', tubes: '#d8ffe8', signs: '#fff2d0', buses: '#ffe0b0', carts: '#ffb060', lamps: '#ff9a3a', tugu: '#ffd8a0', stadium: '#e8f0ff', lightning: '#e0e0ff', ticker: '#ff8a1a', haze: '#1a120a' } },
-    { name: 'Monsoon', colors: { neon: '#ff3a4a', tubes: '#c8f0ff', signs: '#e8f4ff', buses: '#d8e8ff', carts: '#ffc080', lamps: '#ffb060', tugu: '#d0e0ff', stadium: '#ffffff', lightning: '#ffffff', ticker: '#ffa030', haze: '#0c1216' } },
-    { name: 'Merdeka', colors: { neon: '#ff1010', tubes: '#ffffff', signs: '#ffffff', buses: '#fff0e0', carts: '#ffd0a0', lamps: '#ffb878', tugu: '#ffffff', stadium: '#ffffff', lightning: '#ffe0e0', ticker: '#ff2020', haze: '#160808' } },
-    { name: 'Kretek', colors: { neon: '#ffb020', tubes: '#ffe8b0', signs: '#ffd890', buses: '#ffc870', carts: '#ff9a30', lamps: '#ff8a20', tugu: '#ffc060', stadium: '#ffe0a0', lightning: '#fff0c0', ticker: '#ffb020', haze: '#1c1206' } },
-    { name: 'Hujan Asam', colors: { neon: '#9cff1a', tubes: '#c0ffd0', signs: '#d0ffb0', buses: '#d0ffc0', carts: '#ffd060', lamps: '#c8ff6a', tugu: '#b0ffd0', stadium: '#e0ffe0', lightning: '#e0ffc0', ticker: '#7aff2a', haze: '#08120a' } },
+    { name: 'Sodium', colors: { rim: '#ff3399', neon: '#ff2a1a', tubes: '#d8ffe8', signs: '#fff2d0', buses: '#ffe0b0', carts: '#ffb060', lamps: '#ff9a3a', tugu: '#ffd8a0', stadium: '#e8f0ff', lightning: '#e0e0ff', ticker: '#ff8a1a', haze: '#1a120a' } },
+    { name: 'Monsoon', colors: { rim: '#ff4ab0', neon: '#ff3a4a', tubes: '#c8f0ff', signs: '#e8f4ff', buses: '#d8e8ff', carts: '#ffc080', lamps: '#ffb060', tugu: '#d0e0ff', stadium: '#ffffff', lightning: '#ffffff', ticker: '#ffa030', haze: '#0c1216' } },
+    { name: 'Merdeka', colors: { rim: '#ff2050', neon: '#ff1010', tubes: '#ffffff', signs: '#ffffff', buses: '#fff0e0', carts: '#ffd0a0', lamps: '#ffb878', tugu: '#ffffff', stadium: '#ffffff', lightning: '#ffe0e0', ticker: '#ff2020', haze: '#160808' } },
+    { name: 'Kretek', colors: { rim: '#ff7a2a', neon: '#ffb020', tubes: '#ffe8b0', signs: '#ffd890', buses: '#ffc870', carts: '#ff9a30', lamps: '#ff8a20', tugu: '#ffc060', stadium: '#ffe0a0', lightning: '#fff0c0', ticker: '#ffb020', haze: '#1c1206' } },
+    { name: 'Hujan Asam', colors: { rim: '#c040ff', neon: '#9cff1a', tubes: '#c0ffd0', signs: '#d0ffb0', buses: '#d0ffc0', carts: '#ffd060', lamps: '#c8ff6a', tugu: '#b0ffd0', stadium: '#e0ffe0', lightning: '#e0ffc0', ticker: '#7aff2a', haze: '#08120a' } },
   ],
   elements: [
     { id: 'view', name: 'View', description: 'Peron: down the platform to the neon. Warung: at the bakso cart. Tugu: up at the monument, the stadium beyond. Jalan: low over the wet road. Atas: a crane over the terminal. Kota: up across the road at the packed city.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / VIEWS.length, canHide: false, defaultVisible: true, options: VIEWS },
@@ -1280,6 +1319,7 @@ export const tropis: ShaderDef = {
     { id: 'city', name: 'City', description: 'Jakarta\'s towers all round, far off: how many windows are lit; a few change on every beat, and the red lights on the roofs blink with it.', defaultBand: 'low', defaultAmount: 0.3, defaultLevel: 0.4, canHide: true, defaultVisible: true },
     { id: 'haze', name: 'Humidity', description: 'The heavy air: its colour and how thick.', defaultBand: 'none', defaultAmount: 0.3, defaultLevel: 0.35, canHide: true, defaultVisible: true, defaultColor: '#1a120a' },
     ...cinemaElements(),
+    { id: 'rim', name: 'Rim Light', description: 'The people, the cars and the buses edged in light, this colour on one side and its opposite on the other, as in a Spider-Verse frame; a little brighter on the beat.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff3399' },
     { id: 'twos', name: 'On Twos', description: 'Drawn animation\'s stepped motion: the camera, the people, the rain and the rest move only 8 to 16 times a second (12 in the middle), the hits still on every frame. Hide it for smooth motion.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'hatch', name: 'Hatching', description: 'Ink hatching across the shadows of what is near, cross-hatched in the darkest.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
     { id: 'ink', name: 'Ink', description: 'How heavy the comic\'s ink lines are.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 0.5, canHide: true, defaultVisible: true },
