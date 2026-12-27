@@ -78,6 +78,10 @@ def tmats():
         p('StadConcrete', 'dirty_concrete', color=(.55, .53, .5)),
         p('Tiles', 'floor_tiles_09', color=(.6, .56, .5)),
         material('Chrome', color=(.75, .75, .75), rough=.2, metal=1),
+        # Jakarta's house paints, and the laundry.
+        *[p(f'Paint{n}', 'painted_plaster_wall', color=c) for n, c in (('Mint', (.55, .78, .66)), ('Pink', (.86, .6, .62)), ('Butter', (.9, .82, .5)),
+                                                                       ('Sky', (.55, .7, .86)), ('Salmon', (.9, .58, .45)), ('Cream', (.85, .8, .7)))],
+        *[material(f'Laundry{k}', color=c, rough=.8) for k, c in enumerate(((.7, .1, .1), (.1, .3, .7), (.85, .85, .8), (.9, .7, .1), (.2, .5, .3)))],
         p('PalmBark', 'bark_brown_02' if os.path.exists(f'{PH}/tex/bark_brown_02_Diffuse_1k.jpg') else 'dirty_concrete', color=(.55, .5, .42)),
         material('Frond', color=(.12, .22, .06), rough=.55, vcol=True),
         material('Coconut', color=(.22, .2, .08), rough=.6),
@@ -211,6 +215,117 @@ def gerobak(k, dish):
 
 # ------------------------------------------------------------------ Ruko
 
+PAINTS = ['PaintMint', 'PaintPink', 'PaintButter', 'PaintSky', 'PaintSalmon', 'PaintCream']
+
+def holed(W, u0, u1, z0, z1, wins, mat, tone, scale=2.):
+    """A wall from u0 to u1, z0 to z1, open where the windows are (u0, z0, u1, z1 each)."""
+    if not wins:
+        W.rect(u0, z0, u1, z1, mat, 0, scale, tone); return
+    h0 = min(w[1] for w in wins); h1 = max(w[3] for w in wins)
+    W.rect(u0, z0, u1, h0, mat, 0, scale, tone); W.rect(u0, h1, u1, z1, mat, 0, scale, tone)
+    x = u0
+    for a, b, c, d in sorted(wins):
+        W.rect(x, h0, a, h1, mat, 0, scale, tone)
+        W.rect(a, h0, c, b, mat, 0, scale, tone); W.rect(a, d, c, h1, mat, 0, scale, tone)
+        x = c
+    W.rect(x, h0, u1, h1, mat, 0, scale, tone)
+
+def laundry(B, W, u0, u1, z):
+    """A line across a balcony, clothes on it."""
+    B.tube([tuple(W.P(u0, z, .9)), tuple(W.P(u1, z, .9))], [.006, .006], 'Chrome', 3)
+    u = u0 + .1
+    while u < u1 - .4:
+        w, h = rnd.uniform(.25, .55), rnd.uniform(.35, .8); m = f'Laundry{rnd.randrange(5)}'
+        a, b, c, d = W.P(u, z - h, .9), W.P(u + w, z - h, .9), W.P(u + w, z, .9), W.P(u, z, .9)
+        B.quad(a, b, c, d, m, 1, rnd.uniform(.7, 1)); B.quad(d, c, b, a, m, 1, .6)
+        u += w + rnd.uniform(.05, .3)
+
+def kampung(name, n, seed):
+    """A packed row of narrow houses facing -y: each its own width, height and paint."""
+    rr = __import__('random').Random(seed)
+    B = CBuild(name, mats)
+    ws = [rr.uniform(3.4, 5.4) for _ in range(n)]; L = sum(ws); u = -L / 2
+    fl = [rr.choice((2, 2, 3, 3, 3, 4, 4, 5)) for _ in range(n)]; F = max(fl)
+    for i, w in enumerate(ws):
+        paint = rr.choice(PAINTS); tone = rr.uniform(.6, 1.0); g0, st = 3.4, 3.0
+        H = g0 + (fl[i] - 1) * st; d = rr.uniform(9, 14)
+        W = Wall(B, (u, 0, 0), (1, 0, 0), (0, -1, 0))
+        # The ground floor: a shutter, a door and a window, or an open warung, lit.
+        kind = rr.random()
+        if kind < .45:
+            W.rect(.2, 0, w - .2, 2.9, 'Shutter', -.12, 1.2, rr.uniform(.5, 1)); W.rect(.2, 2.9, w - .2, g0, paint, 0, 2, tone)
+            W.rect(0, 0, .2, g0, paint, 0, 2, tone); W.rect(w - .2, 0, w, g0, paint, 0, 2, tone)
+        elif kind < .8:
+            win = (1.6, 1.0, min(w - .4, 2.9), 2.3)
+            holed(W, 0, w, 0, g0, [(.4, 0, 1.3, 2.3), win], paint, tone)
+            W.rect(.4, 0, 1.3, 2.3, 'Interior', -.15)
+            cwin(W, *win, ((i + .7) / n, .5 / F))
+        else:
+            holed(W, 0, w, 0, g0, [(.3, .1, w - .3, 2.8)], paint, tone)
+            W.rect(.3, .1, w - .3, 2.8, 'Loket', -.6, uv=[(0, 0), (1, 0), (1, 1), (0, 1)])
+            W.bar(-.2, 2.8, w + .2, 2.95, 0, 1.1, 'Rusty', 1, .8)  # a tin awning
+        # The floors above: windows (lit by the app), some with a balcony and laundry.
+        for f in range(1, fl[i]):
+            z = g0 + (f - 1) * st
+            nw = 2 if w > 4.2 else 1
+            wins = [(.5 + c * (w - 1) / nw + .15, z + .9, .5 + (c + 1) * (w - 1) / nw - .15, z + 2.4) for c in range(nw)]
+            holed(W, 0, w, z, z + st, wins, paint, tone)
+            for c, win in enumerate(wins): cwin(W, *win, ((i + (c + .5) / nw) / n, (f + .5) / F))
+            if rr.random() < .45:
+                W.bar(0, z - .05, w, z + .12, 0, 1.0, 'Concrete', 1, .7)
+                W.bar(0, z + .95, w, z + 1.0, .95, 1.0, 'Rusty', 1, .5)
+                for k in range(int(w / .5) + 1): W.bar(k * .5, z + .12, k * .5 + .03, z + .95, .96, .99, 'Rusty', 1, .5)
+                if rr.random() < .6: laundry(B, W, .2, w - .2, z + 2.2)
+        B.box((u, 0, 0), (u + w, d, H), paint, 3, tone * .8, skip='S')
+        W.bar(-.02, H, w + .02, H + .6, 0, .12, paint, 2, tone * .8)
+        # The roof: a tin shack, a tank, an AC unit, an aerial.
+        if rr.random() < .35: B.box((u + .4, d * .45, H), (u + w - .4, d - .4, H + 2.3), 'Rusty', 1.5, rr.uniform(.5, .9))
+        if rr.random() < .55: B.tube([(u + w * .6, d * .3, H), (u + w * .6, d * .3, H + 1.3)], [.5, .5], 'Toren', 16, cap=True)
+        if rr.random() < .5: B.box((u + .5, .8, H), (u + 1.3, 1.4, H + .55), 'AC', .5, .8)
+        if rr.random() < .4: B.tube([(u + w * .3, d * .6, H), (u + w * .3, d * .6, H + 4)], [.02, .02], 'Chrome', 4)
+        u += w
+    return B.done()
+
+def rusun(name, floors, units, seed, blok):
+    """A rumah susun: open corridors along the front, doors and windows behind, a stair core of slot windows."""
+    rr = __import__('random').Random(seed)
+    B = CBuild(name, mats); uw, st, d, cor = 4.2, 2.9, 12.0, 1.7
+    L = units * uw; x0 = -L / 2; paint = rr.choice(('PaintCream', 'PaintSky', 'PaintMint')); H = floors * st
+    W = Wall(B, (x0, cor, 0), (1, 0, 0), (0, -1, 0))  # the inner wall, behind the corridor
+    for f in range(floors):
+        z = f * st
+        wins = []
+        for k in range(units):
+            u = k * uw
+            wins += [(u + .4, z, u + 1.3, z + 2.1), (u + 1.8, z + .9, u + 3.6, z + 2.2)]
+        holed(W, 0, L, z, z + st, wins, paint, rr.uniform(.7, .95))
+        for k in range(units):
+            u = k * uw
+            W.rect(u + .4, z, u + 1.3, z + 2.1, 'Interior', -.1)
+            cwin(W, u + 1.8, z + .9, u + 3.6, z + 2.2, ((k + .5) / units, (f + .5) / floors))
+        if f:
+            # The corridor's slab edge and parapet, and laundry hung over it.
+            B.box((x0, -.15, z - .2), (x0 + L, cor, z), 'Concrete', 2, .7)
+            B.box((x0, -.15, z), (x0 + L, -.05, z + 1.0), paint, 2, .75)
+            Wp = Wall(B, (x0, -.15, 0), (1, 0, 0), (0, -1, 0))
+            for k in range(units):
+                if rr.random() < .5: laundry(B, Wp, k * uw + .3, k * uw + uw - .3, z + 1.0 + .1)
+    for x in range(units + 1): B.box((x0 + x * uw - .15, -.15, 0), (x0 + x * uw + .15, cor, H), 'Concrete', 2, .75)
+    B.box((x0 - .3, -.15, H), (x0 + L + .3, d, H + .4), 'Concrete', 2, .7)
+    B.box((x0, cor, 0), (x0 + L, d, H), paint, 3, .7, skip='S')
+    # The stair core at the east end: slot windows, cold tubes behind them.
+    S = Wall(B, (x0 + L, -1, 0), (1, 0, 0), (0, -1, 0))
+    B.box((x0 + L, -1, 0), (x0 + L + 3.6, d - 2, H + 2), paint, 3, .65, skip='S')
+    slots = [(1.4, f * st + .6, 2.2, f * st + 2.4) for f in range(floors)]
+    for f, sl in enumerate(slots):
+        holed(S, 0, 3.6, f * st, (f + 1) * st, [sl], paint, .65)
+        cwin(S, *sl, (.5, 2 + (f + .5) / floors), stair=True)
+    S.rect(0, H, 3.6, H + 2, paint, 0, 2, .65)
+    for k in range(3): B.tube([(x0 + 4 + k * 6, d * .5, H + .4), (x0 + 4 + k * 6, d * .5, H + 2.2)], [.9, .9], 'Toren', 18, cap=True)
+    o = B.done()
+    label(o, f'RUMAH SUSUN SEDERHANA  ·  BLOK {blok}', .7, 'Paint', (x0 + L * .5, -.2, H - 1.2))
+    return o
+
 SHOPS = ['APOTIK SEHAT', 'TOKO BESI SUMBER MAKMUR', 'BENGKEL MOTOR JAYA', 'FOTOKOPI & ATK', 'WARTEL', 'PANGKAS RAMBUT', 'RUMAH MAKAN PADANG',
          'TOKO EMAS', 'KANTOR NOTARIS', 'SERVIS ELEKTRONIK', 'TOKO KELONTONG', 'PERCETAKAN', 'TOKO OBAT CINA', 'WARUNG KOPI', 'KURSUS MENJAHIT', 'TOKO SEPATU']
 
@@ -229,10 +344,9 @@ def ruko(n=16):
         signs.append((u + w / 2, SHOPS[i % len(SHOPS)]))
         for f in (1, 2):
             z = 4.4 + (f - 1) * 3.3
-            W.rect(.25, z, w - .25, z + 3.3, 'RukoWall', 0, 2, tone)
-            for c in range(2):
-                win = (.6 + c * 1.9, z + .9, .6 + c * 1.9 + 1.3, z + 2.6)
-                cwin(W, *win, ((i * 2 + c + .5) / (n * 2), (f - .5) / 2))
+            wins = [(.6 + c * 1.9, z + .9, .6 + c * 1.9 + 1.3, z + 2.6) for c in range(2)]
+            holed(W, .25, w - .25, z, z + 3.3, wins, 'RukoWall', tone)
+            for c, win in enumerate(wins): cwin(W, *win, ((i * 2 + c + .5) / (n * 2), (f - .5) / 2))
             W.bar(.25, z + .1, w - .25, z + .9, -.0, .6, 'Rusty', 1, .7) if f == 1 else None
         W.bar(0, H, w, H + .5, -.05, .1, 'RukoWall', 2, tone * .8)
         B.box((u + .3, .3, 0), (u + w - .3, 12, H), 'RukoWall', 3, tone * .75, skip='S')
@@ -394,9 +508,11 @@ palms = [palm(k, h) for k, h in enumerate((9.5, 11.5, 8.0, 12.5))]
 buses = [bus('Bus_A', 'BusOrange', 'BusBlue', 'S 75  BLOK M – PASAR MINGGU'), bus('Bus_B', 'BusGreen', 'BusWhite', 'P 20  LEBAK BULUS – SENEN')]
 carts = [gerobak(k, d) for k, d in enumerate(('BAKSO MALANG', 'NASI GORENG', 'MIE AYAM', 'SATE MADURA'))]
 R = ruko(); H = halte(); G = tugu(); S = stadion()
-for o in [T, *buses, *carts, R, H, G, S, *palms]: print(o.name, tris(o))
+packed = [kampung('Kampung_A', 14, 1), kampung('Kampung_B', 12, 2), kampung('Kampung_C', 16, 3), rusun('Rusun_A', 12, 9, 4, 'C'), rusun('Rusun_B', 14, 7, 5, 'F')]
+for o in [T, *buses, *carts, R, H, G, S, *palms, *packed]: print(o.name, tris(o))
 bake_group([T, R, H], 1024 if QUICK else 2048, 'trm')
 bake_group(buses + carts + [G], 1024 if QUICK else 2048, 'veh')
+bake_group(packed, 1024 if QUICK else 2048, 'kmp')
 for o in bpy.data.objects:
     if o.type == 'MESH' and 'Col' in o.data.color_attributes: o.data.color_attributes.active_color = o.data.color_attributes['Col']
-export([T, *buses, *carts, R, H, G, S, *palms], f'{WORK}/tropis-raw.glb')
+export([T, *buses, *carts, R, H, G, S, *palms, *packed], f'{WORK}/tropis-raw.glb')

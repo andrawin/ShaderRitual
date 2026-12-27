@@ -38,7 +38,7 @@ import { loadSceneGLB } from '../scene-loader';
  * asphalt, and a storm somewhere out over the sea.
  */
 
-const VIEWS = ['Peron', 'Warung', 'Tugu', 'Jalan', 'Atas'];
+const VIEWS = ['Peron', 'Warung', 'Tugu', 'Jalan', 'Atas', 'Kota'];
 const GRADES = ['Colour', 'Cold', 'Noir'];
 
 const TICKER =
@@ -347,9 +347,9 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   road.receiveShadow = true;
   scene.add(road);
   // The pavement in front of the shophouses, the kerb, the lane markings.
-  const paveGeo = new THREE.BoxGeometry(150, 0.16, 3.6);
+  const paveGeo = new THREE.BoxGeometry(230, 0.16, 3.6);
   const pave = new THREE.Mesh(paveGeo, pavement);
-  pave.position.set(15, 0.08, -9.3);
+  pave.position.set(0, 0.08, -9.3);
   pave.receiveShadow = true;
   scene.add(pave);
   const paint = new THREE.MeshStandardMaterial({ color: 0xd8d4c8, roughness: 0.5 });
@@ -360,8 +360,8 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   dashes.receiveShadow = true;
   scene.add(dashes);
   for (const z of [-7.48]) {
-    const k = new THREE.Mesh(new THREE.BoxGeometry(150, 0.165, 0.12), kerbPaint);
-    k.position.set(15, 0.083, z);
+    const k = new THREE.Mesh(new THREE.BoxGeometry(230, 0.165, 0.12), kerbPaint);
+    k.position.set(0, 0.083, z);
     scene.add(k);
   }
   // The yellow line on each platform, as the board says.
@@ -400,7 +400,7 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       if (!emissive.has(base)) emissive.set(base, []);
       if (!emissive.get(base)!.includes(m)) emissive.get(base)!.push(m);
     }
-    if (/^(Canopy|Column|RukoWall|StadConcrete|Concrete)$/.test(base) && !m.userData.weathered) { m.userData.weathered = true; weathered(m); }
+    if (/^(Canopy|Column|RukoWall|StadConcrete|Concrete|Paint[A-Z]\w+)$/.test(base) && !m.userData.weathered) { m.userData.weathered = true; weathered(m); }
   });
   dressHD(root, wu, { snow: false });
   const piece = (name: string, x: number, z: number, ry = 0, y = 0) => {
@@ -543,6 +543,27 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const aviaMat = new THREE.PointsMaterial({ color: 0xff2010, size: 6, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   scene.add(new THREE.Points(aviaGeo, aviaMat));
   piece('Ruko', 0, -11.2);
+  // The packed city round it: kampung rows of narrow painted houses and the
+  // rumah susun blocks, behind the shophouses, at the street's west end,
+  // behind the terminal and past the ticket hall.
+  const packedSrc: Record<string, THREE.Object3D | null> = {};
+  for (const n of ['Kampung_A', 'Kampung_B', 'Kampung_C', 'Rusun_A', 'Rusun_B']) packedSrc[n] = takePart(root, n, 1, false);
+  const PACKED: [string, number, number, number][] = [
+    ['Rusun_A', -14, -27, 0], ['Rusun_B', 30, -27, 0], ['Kampung_A', -66, -28, 0], ['Kampung_C', 84, -28, 0.03], ['Kampung_B', -72, -11.2, 0],
+    ['Kampung_C', -20, -45, 0.02], ['Kampung_A', 40, -46, -0.05], ['Rusun_B', -72, -48, 0.2], ['Rusun_A', 92, -50, -0.15],
+    ['Kampung_A', -6, 50, Math.PI], ['Rusun_B', 46, 54, Math.PI + 0.1], ['Kampung_C', -76, 14, Math.PI / 2], ['Kampung_B', -64, 46, Math.PI],
+    ['Rusun_A', -92, -42, 0.3],
+  ];
+  const usedPacked = new Set<string>();
+  for (const [n, x, z, ry] of PACKED) {
+    const src = packedSrc[n];
+    if (!src) continue;
+    const o = usedPacked.has(n) ? src.clone() : src;
+    usedPacked.add(n);
+    o.position.set(x, x < -60 && z > -15 && z < -5 ? 0.16 : 0, z);
+    o.rotation.y = ry;
+    scene.add(o);
+  }
   // More rows: across the road further on, and behind the terminal facing it.
   const rukoSrc = byName(scene, 'Ruko')?.parent;
   if (rukoSrc) for (const [x, z, ry] of [[75, -11.2, 0], [-4, 33, Math.PI]]) {
@@ -683,8 +704,8 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
 
   // ---- Lights.
   const steel = new THREE.MeshStandardMaterial({ color: 0x4a4c4e, roughness: 0.5, metalness: 0.7 });
-  const lamps = [-40, -24, -8, 8, 24, 40, 56].map((x, i) => {
-    const l = makeLamp(steel, glow, i === 2 || i === 4);
+  const lamps = [-88, -72, -56, -40, -24, -8, 8, 24, 40, 56].map((x, i) => {
+    const l = makeLamp(steel, glow, x === -8 || x === 24);
     l.g.position.set(x, 0.16, -7.75);
     scene.add(l.g);
     return l;
@@ -1022,6 +1043,11 @@ async function setupTropis(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         const x = 20 * Math.sin(t * 0.025 + orbit);
         camera.position.set(x, 0.45 + hgt, -4.2);
         look.set(x - 18, 2.2, -1.5);
+      } else if (view === 5) {
+        // From the platform's edge, up across the road at the packed city: the shophouses, the kampung, the rusun.
+        const x = 6 + 18 * Math.sin(t * 0.02 + orbit);
+        camera.position.set(x, 1.6 + hgt * 3, -4.2 + 3 * (dd - 1));
+        look.set(x - 30, 13, -30);
       } else if (view === 4) {
         // High over the terminal, a crane shot.
         const a2 = t * 0.02 + orbit;
@@ -1089,7 +1115,7 @@ export const tropis: ShaderDef = {
     { name: 'Hujan Asam', colors: { neon: '#9cff1a', tubes: '#c0ffd0', signs: '#d0ffb0', buses: '#d0ffc0', carts: '#ffd060', lamps: '#c8ff6a', tugu: '#b0ffd0', stadium: '#e0ffe0', lightning: '#e0ffc0', ticker: '#7aff2a', haze: '#08120a' } },
   ],
   elements: [
-    { id: 'view', name: 'View', description: 'Peron: down the platform to the neon. Warung: at the bakso cart. Tugu: up at the monument, the stadium beyond. Jalan: low over the wet road. Atas: a crane over the terminal.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / VIEWS.length, canHide: false, defaultVisible: true, options: VIEWS },
+    { id: 'view', name: 'View', description: 'Peron: down the platform to the neon. Warung: at the bakso cart. Tugu: up at the monument, the stadium beyond. Jalan: low over the wet road. Atas: a crane over the terminal. Kota: up across the road at the packed city.', defaultBand: 'none', defaultAmount: 0, defaultLevel: 1 / VIEWS.length, canHide: false, defaultVisible: true, options: VIEWS },
     { id: 'tubes', name: 'Tube Lights', description: 'The canopies\' tube lights: buzzing, a few dead or dying; a pulse runs down the platforms on the beat, and the kick lights them all.', defaultBand: 'low', defaultAmount: 0.5, defaultLevel: 0.5, canHide: true, defaultVisible: true, defaultColor: '#d8ffe8' },
     { id: 'neon', name: 'Neon Sign', description: 'TERMINAL BLOK M in red neon: it flares on the hard kicks; some letters dead, some dying.', defaultBand: 'sig1', defaultAmount: 0.5, defaultLevel: 0.6, canHide: true, defaultVisible: true, defaultColor: '#ff2a1a' },
     { id: 'ticker', name: 'LED Board', description: 'The announcements over the ticket windows, in formal Indonesian, scrolling faster with the music.', defaultBand: 'mid', defaultAmount: 0.4, defaultLevel: 0.4, canHide: true, defaultVisible: true, defaultColor: '#ff8a1a' },
