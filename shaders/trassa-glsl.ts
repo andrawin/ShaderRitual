@@ -11,16 +11,45 @@ export const LAND = 3600;
 export const LOOP = 900;
 
 /**
+ * Where the buildings stand along the loop: [s, x, half-length, half-width].
+ * The landforms (banks, cliff, hills) flatten out round them, so nothing is
+ * buried in a hillside or perched on a ridge.
+ */
+export const SITES: [number, number, number, number][] = [
+  [120, 31, 30, 18], [178, -36, 30, 18], [262, 52, 30, 18], [742, -34, 30, 18], [330, -58, 30, 18], [150, 64, 30, 18], [228, -31, 30, 18],
+  [300, 34, 30, 18], [850, 62, 30, 18], [96, -72, 30, 18], [205, 30, 30, 18], [792, 29, 30, 18], [868, -30, 30, 18],
+  [560, 36, 75, 40], [640, -48, 75, 40], [500, -24, 22, 18], [348, 46, 22, 18], [700, 58, 22, 18],
+];
+const sitesGlsl = SITES.map(([d, x, l, w]) => `k = min(k, smoothstep(1.0, 1.7, max(min(abs(sl - ${d.toFixed(1)}), ${LOOP}.0 - abs(sl - ${d.toFixed(1)})) / ${l.toFixed(1)}, abs(p.x - ${x.toFixed(1)}) / ${w.toFixed(1)})));`).join('\n  ');
+
+/**
  * The lie of the land: metres up at x across from the road and s along it.
  * Flat under the road, a ditch, rolling fields, then hills. trassaTerrain in
  * scene-trassa.ts is the same function: things stand on it.
  */
 export const terrainGlsl = /* glsl */ `
+float clearOf(vec2 p, float sl){
+  float k = 1.0;
+  ${sitesGlsl}
+  return k;
+}
 float terrain(vec2 p){
   float a = abs(p.x), k = 6.2831853 / ${LOOP}.0;
   float w = smoothstep(7.0, 40.0, a);
   float h = w * (1.5 * sin(k * 3.0 * p.y + 0.031 * p.x + 1.0) + 0.8 * sin(k * 7.0 * p.y - 0.05 * p.x) + 0.35 * sin(k * 17.0 * p.y + 0.11 * p.x));
   h += smoothstep(110.0, 480.0, a) * (16.0 + 15.0 * sin(k * 2.0 * p.y + 0.004 * p.x) + 9.0 * sin(k * 5.0 * p.y - 0.011 * p.x));
+  // Rolling hills beyond the town; on the open stretch the road cut through a
+  // rise, its banks steep close in, and a stepped rock cliff on the right.
+  // All of it flattened round the buildings.
+  float sl = mod(p.y, ${LOOP}.0);
+  float cf = clearOf(p, sl);
+  h += cf * smoothstep(70.0, 150.0, a) * (5.0 + 4.0 * sin(k * 9.0 * p.y + 0.02 * p.x) + 2.5 * sin(k * 13.0 * p.y - 0.03 * p.x));
+  float open = smoothstep(372.0, 402.0, sl) * (1.0 - smoothstep(466.0, 496.0, sl));
+  h += cf * open * smoothstep(8.5, 15.0, a) * (4.5 + 2.0 * sin(k * 23.0 * p.y + 0.2 * p.x));
+  float cliffW = smoothstep(380.0, 404.0, sl) * (1.0 - smoothstep(428.0, 452.0, sl));
+  float cl = cf * step(0.0, p.x) * cliffW * smoothstep(19.0, 24.0, a) * (1.0 - smoothstep(45.0, 75.0, a)) * (13.0 + 4.0 * sin(k * 31.0 * p.y));
+  float ct = cl / 3.2;
+  h += (floor(ct) + smoothstep(0.62, 1.0, fract(ct))) * 3.2;
   float d = (a - 8.0) / 1.7;
   return h - 0.42 * exp(-d * d) - 0.05 * smoothstep(3.7, 4.6, a) + 0.03 * (1.0 - smoothstep(0.0, 3.6, a));
 }`;
@@ -199,13 +228,18 @@ vec3 transformed = vec3(position);
 }`;
 
 export const landParsFragment = /* glsl */ `
+${terrainGlsl}
 varying vec3 vLand;
 varying vec3 vWorld;
 uniform sampler2D tRoad; uniform sampler2D tRoadN; uniform sampler2D tRoadM;
-uniform sampler2D tGravel; uniform sampler2D tGravelN;
-uniform sampler2D tDirt; uniform sampler2D tDirtN; uniform sampler2D tGrass;
-uniform sampler2D tLeaf; uniform sampler2D tLeafN; uniform sampler2D tMud; uniform sampler2D tMudN;
-uniform sampler2D tRock; uniform sampler2D tRockN; uniform sampler2D tMoss;
+uniform sampler2D tGravel;
+uniform sampler2D tDirt;
+// The extra ground, all in one texture array so it takes one texture unit
+// (a Mac's GPU has 16): leaf litter, mud, rock, moss, their normals, then
+// the grass, and the gravel's and the dirt's normals.
+uniform highp sampler2DArray tExtra;
+vec3 xc(vec2 uv, float l){ return pow(texture(tExtra, vec3(uv, l)).rgb, vec3(2.2)); }
+vec3 xn(vec2 uv, float l){ return texture(tExtra, vec3(uv, l)).xyz * 2.0 - 1.0; }
 uniform sampler2D tNoise;
 uniform sampler2D tMirror;
 uniform mat4 uMirrorM;
@@ -245,11 +279,11 @@ export const landColour = /* glsl */ `
   vec2 ru = vec2((p.x + 4.0) / 8.0, -p.y / 16.0);
   vec4 rb = texture2D(tRoad, ru); vec3 rm = texture2D(tRoadM, ru).rgb; vec3 rn = texture2D(tRoadN, ru).xyz * 2.0 - 1.0;
   vec2 gu = vec2(p.x, -p.y) / 3.0;
-  vec3 gb = texture2D(tGravel, gu).rgb * vec3(0.62, 0.60, 0.58), gn = texture2D(tGravelN, gu).xyz * 2.0 - 1.0;
+  vec3 gb = texture2D(tGravel, gu).rgb * vec3(0.62, 0.60, 0.58), gn = xn(gu, 8.0);
   vec2 du = vec2(p.x, -p.y) / 2.0;
   vec3 db = mix(texture2D(tDirt, du).rgb, texture2D(tDirt, du.yx * 0.225 + 0.31).rgb, 0.45) * vec3(0.44, 0.42, 0.34);
-  vec3 dn = texture2D(tDirtN, du).xyz * 2.0 - 1.0;
-  vec3 gr = mix(texture2D(tGrass, du * 0.5).rgb, texture2D(tGrass, du.yx * 0.125).rgb, 0.4) * vec3(1.05, 0.86, 0.62);
+  vec3 dn = xn(du, 9.0);
+  vec3 gr = mix(xc(du * 0.5, 7.0), xc(du.yx * 0.125, 7.0), 0.4) * vec3(1.05, 0.86, 0.62);
   db = mix(db, gr, smoothstep(0.42, 0.62, n1 * 0.55 + n2 * 0.45) * 0.8);
   float far = smoothstep(6.0, 60.0, a);
   db *= 0.72 + 0.56 * mix(n2, n1, far);
@@ -261,19 +295,28 @@ export const landColour = /* glsl */ `
   float rockM = smoothstep(0.6, 0.76, nz(p / 26.0 + 0.91)) * smoothstep(9.0, 16.0, a) * (1.0 - leafM);
   float mudM = smoothstep(0.48, 0.64, nz(p / 18.0 + 0.57)) * smoothstep(3.7, 4.6, a) * (1.0 - smoothstep(6.5, 9.5, a));
   float mossM = smoothstep(0.62, 0.8, nz(p / 9.0 + 0.29)) * smoothstep(6.0, 10.0, a) * (1.0 - rockM);
-  vec3 lb = mix(texture2D(tLeaf, lu).rgb, texture2D(tLeaf, lu.yx * 0.37 + 0.5).rgb, 0.4) * vec3(0.66, 0.56, 0.44);
-  vec3 ln = texture2D(tLeafN, lu).xyz * 2.0 - 1.0;
+  vec3 lb = mix(xc(lu, 0.0), xc(lu.yx * 0.37 + 0.5, 0.0), 0.4) * vec3(0.66, 0.56, 0.44);
+  vec3 ln = xn(lu, 4.0);
   vec2 ku = vec2(p.x, -p.y) / 3.4;
-  vec3 kb = mix(texture2D(tRock, ku).rgb, texture2D(tRock, ku.yx * 0.41 + 0.2).rgb, 0.35) * 0.62;
-  vec3 kn = texture2D(tRockN, ku).xyz * 2.0 - 1.0;
+  vec3 kb = mix(xc(ku, 2.0), xc(ku.yx * 0.41 + 0.2, 2.0), 0.35) * 0.62;
+  vec3 kn = xn(ku, 6.0);
   vec2 mu2 = vec2(p.x, -p.y) / 2.0;
-  vec3 mb = texture2D(tMud, mu2).rgb * vec3(0.5, 0.45, 0.4);
-  vec3 mn = texture2D(tMudN, mu2).xyz * 2.0 - 1.0;
-  vec3 ob = texture2D(tMoss, vec2(p.x, -p.y) / 1.6).rgb * vec3(0.55, 0.68, 0.38);
+  vec3 mb = xc(mu2, 1.0) * vec3(0.5, 0.45, 0.4);
+  vec3 mn = xn(mu2, 5.0);
+  vec3 ob = xc(vec2(p.x, -p.y) / 1.6, 3.0) * vec3(0.55, 0.68, 0.38);
   db = mix(db, lb, leafM); dn = mix(dn, ln, leafM);
   db = mix(db, kb, rockM); dn = mix(dn, kn, rockM);
   db = mix(db, ob, mossM * 0.7);
   db = mix(db, mb, mudM); dn = mix(dn, mn, mudM);
+  // Where the ground is steep - the cut banks, the cliff, the hills' flanks - it is bare rock.
+  float th0 = terrain(p);
+  float steep = length(vec2(terrain(p + vec2(0.6, 0.0)) - th0, terrain(p + vec2(0.0, 0.6)) - th0)) / 0.6;
+  float cliffM = smoothstep(0.45, 0.95, steep);
+  // On a face the rock is laid along it, not down from above, so it does not smear.
+  vec2 fu = vec2(-p.y, th0) / 3.4;
+  vec3 fb = xc(fu, 2.0), fn = xn(fu, 6.0);
+  fb = mix(vec3(dot(fb, vec3(0.33))), fb, 0.35) * vec3(0.78, 0.72, 0.66) * (0.75 + 0.5 * n3);
+  db = mix(db, fb, cliffM); dn = mix(dn, fn, cliffM);
   float g2 = smoothstep(-0.12, 0.12, a - 5.3 - (n2 - 0.5) * 2.2 - (dot(gb, vec3(0.33)) - 0.25) * 1.2);
   vec3 col = mix(gb, db, g2); vec3 nn = mix(gn, dn, g2); float rr = 0.95;
   rr = mix(rr, 0.55, mudM * g2);
@@ -491,9 +534,7 @@ export const weatherVertex = /* glsl */ `
 }`;
 export const weatherParsFragment = /* glsl */ `
 varying vec3 vWeather;
-uniform sampler2D tWNoise;
-uniform sampler2D tWMoss;
-uniform sampler2D tWMud;`;
+uniform sampler2D tWNoise;`;
 export const weatherFragment = /* glsl */ `
 {
   vec3 wp = vWeather;
@@ -506,9 +547,9 @@ export const weatherFragment = /* glsl */ `
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.62, 0.42), streak * smoothstep(0.55, 0.8, wn1) * 0.6);
   // The foot: splashed with mud, moss climbing it where it stays damp.
   float foot = 1.0 - smoothstep(0.0, 1.4 + wn1 * 1.2, h);
-  vec3 mud = texture2D(tWMud, vec2(wp.x + wp.z, h) * 0.5).rgb * vec3(0.5, 0.45, 0.4);
+  vec3 mud = vec3(0.15, 0.12, 0.09) * (0.7 + 0.6 * texture2D(tWNoise, vec2(wp.x + wp.z, h) * 0.3).r);
   diffuseColor.rgb = mix(diffuseColor.rgb, mud, foot * 0.55);
   float moss = foot * smoothstep(0.42, 0.66, texture2D(tWNoise, wp.xz * 0.18 + 0.3).r);
-  vec3 mossC = texture2D(tWMoss, vec2(wp.x + wp.z, h) * 0.6).rgb * vec3(0.5, 0.68, 0.36);
+  vec3 mossC = vec3(0.12, 0.17, 0.07) * (0.6 + 0.8 * texture2D(tWNoise, vec2(wp.x + wp.z, h) * 0.9 + 0.5).r);
   diffuseColor.rgb = mix(diffuseColor.rgb, mossC, moss * 0.7);
 }`;

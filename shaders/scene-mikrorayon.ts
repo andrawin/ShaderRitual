@@ -77,8 +77,9 @@ async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRender
   const snow2 = exMat('snow_03'), trod = road;
   const PATHS = [[-8, 18, 5, -2], [5, -2, 0, -23], [5, -2, -26, 0], [5, -2, 27, -4], [-26, 0, -30, 14], [0, -23, -16, -17]];
   if (snow2?.map && trod?.map) {
-    for (const t of [snow2.map, trod.map, trod.normalMap]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
-    const su = { tSnow2: { value: snow2.map }, tTrod: { value: trod.map }, tTrodN: { value: trod.normalMap ?? trod.map }, uPaths: { value: PATHS.map(([a, b, c, d]) => new THREE.Vector4(a, b, c, d)) } };
+    snow2.map.wrapS = snow2.map.wrapT = THREE.RepeatWrapping; snow2.map.anisotropy = 8;
+    // One texture added, no more: a Mac's GPU has only 16 units for all of a material's maps and shadows.
+    const su = { tSnow2: { value: snow2.map }, uPaths: { value: PATHS.map(([a, b, c, d]) => new THREE.Vector4(a, b, c, d)) } };
     const prior = snow.onBeforeCompile.bind(snow);
     snow.onBeforeCompile = (sh, r) => {
       prior(sh, r);
@@ -86,7 +87,7 @@ async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRender
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSnowW;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec3 vSnowW; uniform sampler2D tSnow2; uniform sampler2D tTrod; uniform sampler2D tTrodN; uniform vec4 uPaths[${PATHS.length}];
+        varying vec3 vSnowW; uniform sampler2D tSnow2; uniform vec4 uPaths[${PATHS.length}];
         float sh2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float sn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(sh2(i), sh2(i + vec2(1, 0)), f.x), mix(sh2(i + vec2(0, 1)), sh2(i + vec2(1, 1)), f.x), f.y); }
@@ -101,7 +102,7 @@ async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRender
           for (int i = 0; i < ${PATHS.length}; i++) d = min(d, segD(q, uPaths[i].xy, uPaths[i].zw));
           gTrod = 1.0 - smoothstep(0.5, 1.4 + sn2(q * 0.5) * 0.8, d);
           gTrod *= 0.55 + 0.45 * sn2(q * 1.7);
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, texture2D(tTrod, q / 3.0).rgb, 0.7) * vec3(0.7, 0.72, 0.78), gTrod);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.62, 0.63, 0.68) * (0.8 + 0.4 * sn2(q * 3.1)), gTrod);
           gIce = smoothstep(0.7, 0.82, sn2(q * 0.11 + 7.3)) * (0.4 + 0.6 * gTrod);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.2, 0.26), gIce * 0.7);
         }`)

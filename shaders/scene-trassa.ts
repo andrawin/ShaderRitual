@@ -13,6 +13,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { SceneRuntime, ShaderDef } from '../types';
 import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown, wob } from './scene-kit';
 import * as G from './trassa-glsl';
+import { SITES } from './trassa-glsl';
 import { loadSceneGLB } from '../scene-loader';
 
 /*
@@ -117,6 +118,16 @@ function trassaTerrain(x: number, s: number) {
   const a = Math.abs(x), k = TAU / LOOP;
   let h = sstep(7, 40, a) * (1.5 * Math.sin(k * 3 * s + 0.031 * x + 1) + 0.8 * Math.sin(k * 7 * s - 0.05 * x) + 0.35 * Math.sin(k * 17 * s + 0.11 * x));
   h += sstep(110, 480, a) * (16 + 15 * Math.sin(k * 2 * s + 0.004 * x) + 9 * Math.sin(k * 5 * s - 0.011 * x));
+  const sl = ((s % LOOP) + LOOP) % LOOP;
+  let cf = 1;
+  for (const [d, sx, l, w] of SITES) { const ds = Math.abs(sl - d); cf = Math.min(cf, sstep(1, 1.7, Math.max(Math.min(ds, LOOP - ds) / l, Math.abs(x - sx) / w))); }
+  h += cf * sstep(70, 150, a) * (5 + 4 * Math.sin(k * 9 * s + 0.02 * x) + 2.5 * Math.sin(k * 13 * s - 0.03 * x));
+  const open = sstep(372, 402, sl) * (1 - sstep(466, 496, sl));
+  h += cf * open * sstep(8.5, 15, a) * (4.5 + 2 * Math.sin(k * 23 * s + 0.2 * x));
+  const cliffW = sstep(380, 404, sl) * (1 - sstep(428, 452, sl));
+  const cl = cf * (x >= 0 ? 1 : 0) * cliffW * sstep(19, 24, a) * (1 - sstep(45, 75, a)) * (13 + 4 * Math.sin(k * 31 * s));
+  const ct = cl / 3.2;
+  h += (Math.floor(ct) + sstep(0.62, 1, ct - Math.floor(ct))) * 3.2;
   const d = (a - 8) / 1.7;
   return h - 0.42 * Math.exp(-d * d) - 0.05 * sstep(3.7, 4.6, a) + 0.03 * (1 - sstep(0, 3.6, a));
 }
@@ -318,7 +329,7 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   type Shader = THREE.WebGLProgramParametersWithUniforms;
   // The buildings' surfaces get dirt, moss and streaks (G.weatherFragment).
   const WEATHERED = new Set(['Panel', 'Plaster', 'Concrete', 'Brick', 'TowerConcrete']);
-  const weatherUni = { tWNoise: { value: null as THREE.Texture | null }, tWMoss: { value: null as THREE.Texture | null }, tWMud: { value: null as THREE.Texture | null } };
+  const weatherUni = { tWNoise: { value: null as THREE.Texture | null } };
   const patch = (m: THREE.Material, key = '', extra?: (sh: Shader) => void) => {
     if (patched.has(m)) return m;
     patched.add(m);
@@ -369,6 +380,31 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     retroTex.add(t);
     return t;
   };
+  /** The extra ground textures as one array (one texture unit): leaf, mud, rock, moss, then their normals. */
+  function extraArray() {
+    const N = 1024;
+    const layers: [string, 'map' | 'normalMap', string, 'map' | 'normalMap'][] = [
+      ['forest_leaves_02', 'map', 'Tex_Dirt', 'map'], ['brown_mud_leaves_01', 'map', 'Tex_Dirt', 'map'], ['rocky_terrain_02', 'map', 'Tex_Gravel', 'map'], ['mossy_rock', 'map', 'Tex_Grass', 'map'],
+      ['forest_leaves_02', 'normalMap', 'Tex_Dirt', 'normalMap'], ['brown_mud_leaves_01', 'normalMap', 'Tex_Dirt', 'normalMap'], ['rocky_terrain_02', 'normalMap', 'Tex_Gravel', 'normalMap'],
+      ['Tex_Grass', 'map', 'Tex_Grass', 'map'], ['Tex_Gravel', 'normalMap', 'Tex_Gravel', 'normalMap'], ['Tex_Dirt', 'normalMap', 'Tex_Dirt', 'normalMap'],
+    ];
+    const data = new Uint8Array(N * N * 4 * layers.length);
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = N;
+    const g = cv.getContext('2d', { willReadFrequently: true })!;
+    layers.forEach(([id, k, fb, fk], i) => {
+      const img = (mats.get(id)?.[k] ?? mats.get(fb)?.[fk])?.image as CanvasImageSource | undefined;
+      if (img) g.drawImage(img, 0, 0, N, N);
+      else { g.fillStyle = k === 'map' ? '#6a5a48' : '#8080ff'; g.fillRect(0, 0, N, N); }
+      data.set(g.getImageData(0, 0, N, N).data, i * N * N * 4);
+    });
+    const t = new THREE.DataArrayTexture(data, N, N, layers.length);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = true; t.anisotropy = aniso;
+    t.needsUpdate = true;
+    return t;
+  }
   const fir = mats.get('Fir')!;
   fir.transparent = false; fir.depthWrite = true; fir.alphaTest = 0.35; fir.alphaToCoverage = true; fir.side = THREE.DoubleSide;
   for (const n of ['Glass', 'WindowGlass']) { const m = mats.get(n); if (m) m.envMapIntensity = 1.3; }
@@ -380,19 +416,14 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const gUni = {
     ...landUni,
     tRoad: { value: tex('Tex_Road', 'map') }, tRoadN: { value: tex('Tex_Road', 'normalMap') }, tRoadM: { value: tex('Tex_Road', 'roughnessMap') },
-    tGravel: { value: tex('Tex_Gravel', 'map') }, tGravelN: { value: tex('Tex_Gravel', 'normalMap') },
-    tDirt: { value: tex('Tex_Dirt', 'map') }, tDirtN: { value: tex('Tex_Dirt', 'normalMap') }, tGrass: { value: tex('Tex_Grass', 'map') },
-    tLeaf: { value: tex('forest_leaves_02', 'map', 'Tex_Dirt') }, tLeafN: { value: tex('forest_leaves_02', 'normalMap', 'Tex_Dirt') },
-    tMud: { value: tex('brown_mud_leaves_01', 'map', 'Tex_Dirt') }, tMudN: { value: tex('brown_mud_leaves_01', 'normalMap', 'Tex_Dirt') },
-    tRock: { value: tex('rocky_terrain_02', 'map', 'Tex_Gravel') }, tRockN: { value: tex('rocky_terrain_02', 'normalMap', 'Tex_Gravel') },
-    tMoss: { value: tex('mossy_rock', 'map', 'Tex_Grass') },
+    tGravel: { value: tex('Tex_Gravel', 'map') },
+    tDirt: { value: tex('Tex_Dirt', 'map') },
+    tExtra: { value: extraArray() },
     tNoise: { value: noise }, tMirror: { value: mirrorRT.texture }, uMirrorM: { value: new THREE.Matrix4() }, uMirrorOn: { value: 0 },
     uLine: { value: new THREE.Color(0, 0, 0) }, uWet: { value: 0 }, uDrops: { value: 0 }, uClock: { value: 0 }, uCar: { value: new THREE.Vector3() }, uWheels: { value: new THREE.Vector3() },
     uLampCol: { value: new THREE.Color() }, uLamps: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) },
   };
   weatherUni.tWNoise.value = noise;
-  weatherUni.tWMoss.value = gUni.tMoss.value;
-  weatherUni.tWMud.value = gUni.tMud.value;
   const landMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0, roughness: 1 });
   patch(landMat, 'land', (sh) => {
     Object.assign(sh.uniforms, gUni);
@@ -412,7 +443,7 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const CELL = 6; // metres between its rows; the sheet slides back a row at a time, so they stay put in the land
   const landGeo = (() => {
     const xs: number[] = [];
-    for (let i = -34; i <= 34; i++) { const t = Math.abs(i) / 34; xs.push(Math.sign(i) * (t * 26 + Math.pow(t, 3.4) * 1100)); }
+    for (let i = -60; i <= 60; i++) { const t = Math.abs(i) / 60; xs.push(Math.sign(i) * (t * 40 + Math.pow(t, 3.6) * 1080)); }
     const zs: number[] = [];
     for (let z = BEHIND + CELL; z > -720; z -= CELL) zs.push(z);
     for (let z = -720; z > -2400; z -= 60) zs.push(z);
