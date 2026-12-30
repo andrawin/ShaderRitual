@@ -14,10 +14,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { SceneRuntime, ShaderDef } from '../types';
 import { hash, imageHead, linColour, makeGate, option, react, sceneBuffer, shown } from './scene-kit';
 import {
-  animateActor, cinemaElements, standHeight, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeSnow,
+  animateActor, byName, cinemaElements, standHeight, dressHD, feedAudio, glowTexture, ground, loadCast, loadSky, makeLada, makeLamp, makeSnow,
   materialOf, sovietImage, takePart, weathered, windowUniforms, type Actor, type CastId,
 } from './soviet-kit';
 import { Cinema, type CinemaLight } from './soviet-cinema';
+import { loadSceneGLB } from '../scene-loader';
 
 /*
  * "Mikrorayon" — a scene shader: a Soviet housing estate on a winter night.
@@ -51,7 +52,8 @@ void main(){
 }`;
 
 async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
-  const cast = await loadCast();
+  // Poly Haven extras and Trassa's bare trees (tools/prep-extras.mjs).
+  const [cast, extra] = await Promise.all([loadCast(), loadSceneGLB('scenes/mikrorayon-extra.glb').catch(() => null)]);
   const scene = new THREE.Scene();
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -66,6 +68,48 @@ async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRender
   // The Blender pieces: windows lit room by room, snow on the sills and canopies.
   const wu = windowUniforms();
   const hd = dressHD(root, wu, { snow: true });
+
+  // The snow: two kinds blended, wind-blown and fresh; paths trampled grey
+  // between the entrances, the fire and the bus stop; ice where it melted
+  // and froze again, catching the lamps.
+  const exMat = (id: string) => { let m: THREE.MeshStandardMaterial | null = null; extra?.traverse((o: any) => { if (!m && o.isMesh && o.material.name === id) m = o.material; }); return m as THREE.MeshStandardMaterial | null; };
+  // The paths trodden into the snow with the road's own slush; the extra snow for the drifts.
+  const snow2 = exMat('snow_03'), trod = road;
+  const PATHS = [[-8, 18, 5, -2], [5, -2, 0, -23], [5, -2, -26, 0], [5, -2, 27, -4], [-26, 0, -30, 14], [0, -23, -16, -17]];
+  if (snow2?.map && trod?.map) {
+    for (const t of [snow2.map, trod.map, trod.normalMap]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
+    const su = { tSnow2: { value: snow2.map }, tTrod: { value: trod.map }, tTrodN: { value: trod.normalMap ?? trod.map }, uPaths: { value: PATHS.map(([a, b, c, d]) => new THREE.Vector4(a, b, c, d)) } };
+    const prior = snow.onBeforeCompile.bind(snow);
+    snow.onBeforeCompile = (sh, r) => {
+      prior(sh, r);
+      Object.assign(sh.uniforms, su);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSnowW;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSnowW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+        varying vec3 vSnowW; uniform sampler2D tSnow2; uniform sampler2D tTrod; uniform sampler2D tTrodN; uniform vec4 uPaths[${PATHS.length}];
+        float sh2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float sn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(sh2(i), sh2(i + vec2(1, 0)), f.x), mix(sh2(i + vec2(0, 1)), sh2(i + vec2(1, 1)), f.x), f.y); }
+        float segD(vec2 p, vec2 a, vec2 b){ vec2 ab = b - a; float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0); return length(p - a - ab * t); }
+        float gTrod; float gIce;`)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          vec2 q = vSnowW.xz;
+          float wind = smoothstep(0.35, 0.7, sn2(q * 0.06) * 0.7 + sn2(q * 0.31) * 0.3);
+          diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(tSnow2, q / 3.2).rgb * vec3(0.9, 0.93, 1.0), wind * 0.7);
+          float d = 1e3;
+          for (int i = 0; i < ${PATHS.length}; i++) d = min(d, segD(q, uPaths[i].xy, uPaths[i].zw));
+          gTrod = 1.0 - smoothstep(0.5, 1.4 + sn2(q * 0.5) * 0.8, d);
+          gTrod *= 0.55 + 0.45 * sn2(q * 1.7);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, texture2D(tTrod, q / 3.0).rgb, 0.7) * vec3(0.7, 0.72, 0.78), gTrod);
+          gIce = smoothstep(0.7, 0.82, sn2(q * 0.11 + 7.3)) * (0.4 + 0.6 * gTrod);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.2, 0.26), gIce * 0.7);
+        }`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.85, gTrod); roughnessFactor = mix(roughnessFactor, 0.05, gIce);');
+    };
+    snow.customProgramCacheKey = () => 'mk-snow-paths';
+    snow.needsUpdate = true;
+  }
 
   // The ground: snow, a road along the front, the pavement of Soviet tiles.
   const field = new THREE.Mesh(ground(400, 400, 4, 2), snow);
@@ -140,6 +184,56 @@ async function setupMikrorayon(root: THREE.Object3D, renderer: THREE.WebGLRender
     return o;
   };
   const barrel = put('M:barrel_stove', 5, -2, 0, 1.2);
+  // From the extras: bare trees round the courtyard and along the pavement,
+  // snow on their branches; benches, boxes, bags, a crate, a jerrycan.
+  const fromExtra = (name: string) => {
+    const o = extra ? byName(extra, name) : null;
+    if (!o) return null;
+    o.removeFromParent();
+    const g = new THREE.Group();
+    g.add(o);
+    g.traverse((m: any) => { if (m.isMesh) { m.castShadow = m.receiveShadow = true; } });
+    return g;
+  };
+  const snowTop = (m: THREE.MeshStandardMaterial) => {
+    const c = m.clone();
+    c.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          vec3 wnS = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.97), smoothstep(0.25, 0.7, wnS.y));
+        }`);
+    };
+    c.customProgramCacheKey = () => 'mk-snow-top';
+    return c;
+  };
+  const trees = ['Tree_A', 'Tree_B', 'Tree_C'].map(fromExtra);
+  trees.forEach((t) => t?.traverse((m: any) => { if (m.isMesh) m.material = snowTop(m.material); }));
+  const TREES: [number, number][] = [[-32, 15.6], [3, 15.4], [14, 15.8], [29, 15.5], [-26, -12], [24, 4], [8, -22], [26, -17], [-31, 8], [-5, -14], [18, -2], [-16, 9]];
+  TREES.forEach(([x, z], i) => {
+    const src = trees[i % 3];
+    if (!src) return;
+    const t = i < 3 ? src : src.clone();
+    t.position.set(x, 0, z);
+    t.rotation.y = hash(i * 5.1) * Math.PI * 2;
+    t.scale.setScalar(0.85 + hash(i * 2.7) * 0.4);
+    scene.add(t);
+  });
+  const ex = (name: string, x: number, z: number, ry = 0, s = 1) => {
+    const o = fromExtra(name);
+    if (!o) return null;
+    o.position.set(x, 0, z); o.rotation.y = ry; o.scale.setScalar(s);
+    o.traverse((m: any) => { if (m.isMesh) m.material = snowTop(m.material); });
+    scene.add(o);
+    return o;
+  };
+  const exBench = fromExtra('M:painted_wooden_bench');
+  if (exBench) for (const [x, z, r] of [[9, -21, 0], [-24, -17, 0.3], [20, 12.5, Math.PI]]) { const b3 = exBench.clone(); b3.position.set(x, 0, z); b3.rotation.y = r; b3.traverse((m: any) => { if (m.isMesh) m.material = snowTop(m.material); }); scene.add(b3); }
+  ex('M:cardboard_box_01', -19.6, 15.2, 0.4, 1.1);
+  ex('M:trashbag', -15.4, -8.4, 1.2);
+  ex('M:trashbag', -14.6, -9.8, 2.6);
+  ex('M:wooden_crate_01', -18.4, -16.8, 0.3);
+  ex('M:metal_jerrycan', 6.4, -1.0, 1.8);
   put('M:metal_trash_can', -14, -9, 0.6);
   const tyre = takePart(root, 'M:old_tyre', 1);
   if (tyre) for (const [x, z, r] of [[-15.5, -7.2, 0], [-15.8, -6.6, 1.2]]) { const t = tyre.clone(); t.position.set(x, 0, z); t.rotation.set(0, r, Math.PI / 2 * (x < -15.6 ? 1 : 0)); scene.add(t); }

@@ -392,6 +392,9 @@ changes (another network), add the app again from the new address.
   "[Abandoned building](https://sketchfab.com/3d-models/abandoned-building-9a12591f5ac44fa3a346a8e4d4511028)" by [Metazeon](https://sketchfab.com/Metazeon);
   "[Road](https://sketchfab.com/3d-models/road-675cdc0e79544cbe9e46f9f22d768955)" by [aesre938](https://sketchfab.com/azizelabed84);
   "[Post-apocalyptic buildings](https://sketchfab.com/Helindu)" by [Helindu](https://sketchfab.com/Helindu) (two of its six buildings).
+  Mikrorayon's courtyard has Trassa's bare trees, and Poly Haven benches,
+  boxes, rubbish bags, a crate, a jerrycan and wind-blown snow (CC0), in
+  `mikrorayon-extra.glb` (`tools/prep-extras.mjs`).
   Its verges and ground are enriched from Poly Haven (CC0), packed by
   `tools/prep-extras.mjs` into `trassa-extra.glb`: nettles, weeds, ferns,
   dandelions, shrubs, dry branches and mossy rocks; leaf litter, mud, rocky

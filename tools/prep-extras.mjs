@@ -15,12 +15,12 @@
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dedup, meshopt, mergeDocuments, prune, simplify, textureCompress, unpartition, weld } from '@gltf-transform/functions';
-import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
+import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-/** Per scene: props [id, ratio] and material sets [id, resolution]. */
+/** Per scene: props [id, ratio], material sets [id, resolution], and pieces taken from another scene's file. */
 const SCENES = {
   // The verges and the land: weeds, nettles, shrubs, ferns, dandelions, dry
   // branches, mossy rocks; leaf litter, mud, rocky ground, moss.
@@ -28,12 +28,29 @@ const SCENES = {
     models: [['nettle_plant', 0.25], ['shrub_03', 0.4], ['weed_plant_02', 0.4], ['dry_branches_medium_01', 0.4], ['fern_02', 1], ['dandelion_01', 0.2], ['rock_moss_set_02', 0.3]],
     materials: [['forest_leaves_02', '1k'], ['brown_mud_leaves_01', '1k'], ['rocky_terrain_02', '1k'], ['mossy_rock', '1k']],
   },
+  // The courtyard in winter: Trassa's bare trees (snowed on in the app), benches,
+  // boxes, bags, crates; wind-blown snow and trampled paths.
+  mikrorayon: {
+    models: [['painted_wooden_bench', 1], ['cardboard_box_01', 0.5], ['trashbag', 1], ['wooden_crate_01', 0.6], ['metal_jerrycan', 0.6]],
+    materials: [['snow_03', '1k']],
+    from: [['public/scenes/trassa-hd.glb', ['Tree_A', 'Tree_B', 'Tree_C']]],
+  },
 };
 
 const CACHE = 'tools/source/polyhaven';
 await MeshoptEncoder.ready;
+await MeshoptDecoder.ready;
 await MeshoptSimplifier.ready;
-const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
+
+/** Only the named roots of another scene's file, the rest dropped. */
+async function pieces(path, names) {
+  const doc = await io.read(path);
+  const scene = doc.getRoot().listScenes()[0];
+  for (const n of scene.listChildren()) if (!names.includes(n.getName())) { scene.removeChild(n); n.dispose(); }
+  await doc.transform(prune({ keepAttributes: true }), textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024], quality: 82 }));
+  return doc;
+}
 
 async function json(url) {
   const r = await fetch(url);
@@ -89,6 +106,7 @@ for (const scene of process.argv.slice(2)) {
   const docs = [];
   for (const [id, ratio] of spec.models) docs.push(await part(await gltfOf(id, '1k'), `M:${id}`, { ratio }));
   for (const [id, res] of spec.materials) docs.push(await part(await gltfOf(id, res), `T:${id}`, { swatch: true, tex: res === '2k' ? 2048 : 1024 }));
+  for (const [path, names] of spec.from ?? []) docs.push(await pieces(path, names));
   const out = docs[0];
   for (const d of docs.slice(1)) {
     mergeDocuments(out, d);
