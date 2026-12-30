@@ -52,8 +52,7 @@ const comicImage = (head: string) => `${head}
 uniform float grain_react;
 uniform float grain_visible;
 float hp(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-void main(){
-  vec2 uv = vUv;
+vec3 page(vec2 uv){
   vec2 P = uv * iResolution.xy;
   vec3 raw = texture2D(iChannel0, uv).rgb;
   vec3 paper = vec3(0.96, 0.93, 0.85) * (0.97 + 0.03 * hp(floor(P / 3.0)));
@@ -95,6 +94,32 @@ void main(){
     c = mix(c, mix(paper, c, 0.55 + 0.45 * bd), hi * 0.5);
     c *= mix(vec3(1.0), paper, 0.25);
   }
+  return c;
+}
+// FXAA on the finished page, so the ink, the dots and the hatching are smoothed too.
+float pl(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 pageAA(vec2 uv){
+  vec2 rcp = 1.0 / iResolution.xy;
+  vec3 cM = page(uv);
+  float lNW = pl(page(uv + vec2(-1.0, -1.0) * rcp)), lNE = pl(page(uv + vec2(1.0, -1.0) * rcp));
+  float lSW = pl(page(uv + vec2(-1.0, 1.0) * rcp)), lSE = pl(page(uv + vec2(1.0, 1.0) * rcp));
+  float lM = pl(cM);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(0.05, lMax * 0.125)) return cM;
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+  float red = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), vec2(-6.0), vec2(6.0)) * rcp;
+  vec3 a = 0.5 * (page(uv - dir / 6.0) + page(uv + dir / 6.0));
+  vec3 b = a * 0.5 + 0.25 * (page(uv - dir * 0.5) + page(uv + dir * 0.5));
+  float lB = pl(b);
+  return (lB < lMin || lB > lMax) ? a : b;
+}
+void main(){
+  vec2 uv = vUv;
+  vec2 P = uv * iResolution.xy;
+  vec3 paper = vec3(0.96, 0.93, 0.85) * (0.97 + 0.03 * hp(floor(P / 3.0)));
+  vec3 inkC = vec3(0.035, 0.03, 0.06);
+  vec3 c = pageAA(uv);
   // The panel: a black border, a white gutter outside it.
   vec2 e = min(uv, 1.0 - uv) * iResolution.xy;
   float edge = min(e.x, e.y), B = iResolution.y * 0.014;

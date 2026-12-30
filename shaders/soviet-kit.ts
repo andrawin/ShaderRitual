@@ -931,7 +931,10 @@ void main(){
   vec2 d = vUv - 0.5;
   // A touch of lens: the edges fringe red and blue.
   float ca = 0.0025 * dot(d, d) * 4.0;
-  vec3 c = vec3(texture2D(iChannel0, vUv + d * ca).r, texture2D(iChannel0, vUv).g, texture2D(iChannel0, vUv - d * ca).b);
+  // Anti-aliased; the fringe only toward the edges, where there is one.
+  vec3 c = fxaaHDR(iChannel0, vUv);
+  float fr = smoothstep(0.15, 0.5, length(d));
+  if (fr > 0.0) { c.r = mix(c.r, texture2D(iChannel0, vUv + d * ca).r, fr); c.b = mix(c.b, texture2D(iChannel0, vUv - d * ca).b, fr); }
   c = pow(aces(c * 1.05), vec3(1.0 / 2.2));
   float mode = floor(clamp(grade_react, 0.0, 1.999) * 1.5);
   float l = dot(c, vec3(0.299, 0.587, 0.114));

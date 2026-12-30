@@ -973,7 +973,9 @@ void main(){
   uv += hz * vec2(hn(p + vec2(0.0, -iTime * 2.2)) - 0.5, hn(p * 1.3 + vec2(3.1, -iTime * 2.8)) - 0.5);
   vec2 d = uv - 0.5;
   float ca = 0.003 * dot(d, d) * 4.0;
-  vec3 c = vec3(texture2D(iChannel0, uv + d * ca).r, texture2D(iChannel0, uv).g, texture2D(iChannel0, uv - d * ca).b);
+  vec3 c = fxaaHDR(iChannel0, uv);
+  float fr = smoothstep(0.15, 0.5, length(d));
+  if (fr > 0.0) { c.r = mix(c.r, texture2D(iChannel0, uv + d * ca).r, fr); c.b = mix(c.b, texture2D(iChannel0, uv - d * ca).b, fr); }
   c = pow(aces(c * 1.1), vec3(1.0 / 2.2));
   float mode = floor(clamp(grade_react, 0.0, 1.999) * 1.5);
   float l = dot(c, vec3(0.299, 0.587, 0.114));

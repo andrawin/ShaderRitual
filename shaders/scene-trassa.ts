@@ -1245,12 +1245,13 @@ vec3 filmic(vec3 c){
 // goes, in the views that look down it. The middle, and the car, stay sharp.
 vec3 rush(vec2 uv){
   float view = floor(clamp(view_react, 0.0, 1.999) * 2.5);
-  if (view > 0.5 && abs(view - 2.0) > 0.5) return tex(uv);
+  if (view > 0.5 && abs(view - 2.0) > 0.5) return retro_visible * retro_react > 0.01 ? tex(uv) : fxaaHDR(iChannel0, uv);
   vec2 d = uv - vec2(0.5, 0.54);
   float k = smoothstep(0.22, 0.75, length(d * vec2(1.0, 0.75)));
   // Not along the bottom, where the car is.
   k *= clamp(0.1 + speed_react * 0.55, 0.0, 1.0) * 0.085 * mix(smoothstep(0.12, 0.42, abs(d.x)), 1.0, smoothstep(-0.1, 0.2, d.y));
-  if (k < 0.0012 || retro_visible * retro_react > 0.01) return tex(uv);
+  if (retro_visible * retro_react > 0.01) return tex(uv);
+  if (k < 0.0012) return fxaaHDR(iChannel0, uv);
   float j = grain(uv * iResolution.xy);
   vec3 c = vec3(0.0);
   for (int i = 0; i < 9; i++) c += tex(uv - d * k * ((float(i) + j) / 9.0));

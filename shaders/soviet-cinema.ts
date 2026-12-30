@@ -156,7 +156,8 @@ export class Cinema {
 
   constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {
     const depthTexture = new THREE.DepthTexture(4, 4);
-    this.beauty = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture, depthBuffer: true });
+    // Four samples a pixel: smooth edges on cables, fronds and rails.
+    this.beauty = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture, depthBuffer: true, samples: 4 });
     this.aoOut = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
     this.gtao = new GTAOPass(scene, camera, 4, 4);
     this.gtao.output = GTAOPass.OUTPUT.Default;

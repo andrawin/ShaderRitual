@@ -156,6 +156,25 @@ vec3 aces(vec3 x){
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 float grain(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + iTime) * 43758.5453); }
+// FXAA (after Timothy Lottes), on the scene's light: edges found on a
+// tone-mapped luma, then blended along them. Smooths what the samples miss.
+float fxaaL(vec3 c){ c = max(c, 0.0); return dot(c / (1.0 + c), vec3(0.299, 0.587, 0.114)); }
+vec3 fxaaHDR(sampler2D t, vec2 uv){
+  vec2 rcp = 1.0 / iResolution.xy;
+  vec3 cM = texture2D(t, uv).rgb;
+  float lNW = fxaaL(texture2D(t, uv + vec2(-1.0, -1.0) * rcp).rgb), lNE = fxaaL(texture2D(t, uv + vec2(1.0, -1.0) * rcp).rgb);
+  float lSW = fxaaL(texture2D(t, uv + vec2(-1.0, 1.0) * rcp).rgb), lSE = fxaaL(texture2D(t, uv + vec2(1.0, 1.0) * rcp).rgb);
+  float lM = fxaaL(cM);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(0.03, lMax * 0.125)) return cM;
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+  float red = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), vec2(-8.0), vec2(8.0)) * rcp;
+  vec3 a = 0.5 * (texture2D(t, uv - dir / 6.0).rgb + texture2D(t, uv + dir / 6.0).rgb);
+  vec3 b = a * 0.5 + 0.25 * (texture2D(t, uv - dir * 0.5).rgb + texture2D(t, uv + dir * 0.5).rgb);
+  float lB = fxaaL(b);
+  return (lB < lMin || lB > lMax) ? a : b;
+}
 `;
 
 /* ------------------------------- Beams -------------------------------- */
