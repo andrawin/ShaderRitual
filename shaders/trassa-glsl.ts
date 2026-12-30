@@ -204,6 +204,8 @@ varying vec3 vWorld;
 uniform sampler2D tRoad; uniform sampler2D tRoadN; uniform sampler2D tRoadM;
 uniform sampler2D tGravel; uniform sampler2D tGravelN;
 uniform sampler2D tDirt; uniform sampler2D tDirtN; uniform sampler2D tGrass;
+uniform sampler2D tLeaf; uniform sampler2D tLeafN; uniform sampler2D tMud; uniform sampler2D tMudN;
+uniform sampler2D tRock; uniform sampler2D tRockN; uniform sampler2D tMoss;
 uniform sampler2D tNoise;
 uniform sampler2D tMirror;
 uniform mat4 uMirrorM;
@@ -251,8 +253,30 @@ export const landColour = /* glsl */ `
   db = mix(db, gr, smoothstep(0.42, 0.62, n1 * 0.55 + n2 * 0.45) * 0.8);
   float far = smoothstep(6.0, 60.0, a);
   db *= 0.72 + 0.56 * mix(n2, n1, far);
+  // Leaf litter out in the field, where the trees are; bare rock where the
+  // soil is thin; mud in the ruts along the shoulder; moss in the damp.
+  // Each sampled twice, turned and scaled, so it never shows its repeat.
+  vec2 lu = vec2(p.x, -p.y) / 2.4;
+  float leafM = smoothstep(0.5, 0.7, nz(p / 34.0 + 0.13)) * smoothstep(7.0, 13.0, a);
+  float rockM = smoothstep(0.6, 0.76, nz(p / 26.0 + 0.91)) * smoothstep(9.0, 16.0, a) * (1.0 - leafM);
+  float mudM = smoothstep(0.48, 0.64, nz(p / 18.0 + 0.57)) * smoothstep(3.7, 4.6, a) * (1.0 - smoothstep(6.5, 9.5, a));
+  float mossM = smoothstep(0.62, 0.8, nz(p / 9.0 + 0.29)) * smoothstep(6.0, 10.0, a) * (1.0 - rockM);
+  vec3 lb = mix(texture2D(tLeaf, lu).rgb, texture2D(tLeaf, lu.yx * 0.37 + 0.5).rgb, 0.4) * vec3(0.66, 0.56, 0.44);
+  vec3 ln = texture2D(tLeafN, lu).xyz * 2.0 - 1.0;
+  vec2 ku = vec2(p.x, -p.y) / 3.4;
+  vec3 kb = mix(texture2D(tRock, ku).rgb, texture2D(tRock, ku.yx * 0.41 + 0.2).rgb, 0.35) * 0.62;
+  vec3 kn = texture2D(tRockN, ku).xyz * 2.0 - 1.0;
+  vec2 mu2 = vec2(p.x, -p.y) / 2.0;
+  vec3 mb = texture2D(tMud, mu2).rgb * vec3(0.5, 0.45, 0.4);
+  vec3 mn = texture2D(tMudN, mu2).xyz * 2.0 - 1.0;
+  vec3 ob = texture2D(tMoss, vec2(p.x, -p.y) / 1.6).rgb * vec3(0.55, 0.68, 0.38);
+  db = mix(db, lb, leafM); dn = mix(dn, ln, leafM);
+  db = mix(db, kb, rockM); dn = mix(dn, kn, rockM);
+  db = mix(db, ob, mossM * 0.7);
+  db = mix(db, mb, mudM); dn = mix(dn, mn, mudM);
   float g2 = smoothstep(-0.12, 0.12, a - 5.3 - (n2 - 0.5) * 2.2 - (dot(gb, vec3(0.33)) - 0.25) * 1.2);
   vec3 col = mix(gb, db, g2); vec3 nn = mix(gn, dn, g2); float rr = 0.95;
+  rr = mix(rr, 0.55, mudM * g2);
   // Tyres have dragged grit onto the edge of the road.
   float grit = smoothstep(3.0, 3.75, a) * smoothstep(0.35, 0.65, n3) * 0.55;
   vec3 road = rb.rgb * (0.82 + 0.36 * n1);
@@ -453,4 +477,38 @@ void main(){
     }
   }
   gl_FragColor = vec4(c, 1.0);
+}`;
+
+/** The buildings, weathered: dirt and moss at the foot, streaks run down from the windows and the roof. */
+export const weatherParsVertex = /* glsl */ `varying vec3 vWeather;`;
+export const weatherVertex = /* glsl */ `
+{
+  vec4 wq = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+  wq = instanceMatrix * wq;
+  #endif
+  vWeather = (modelMatrix * wq).xyz;
+}`;
+export const weatherParsFragment = /* glsl */ `
+varying vec3 vWeather;
+uniform sampler2D tWNoise;
+uniform sampler2D tWMoss;
+uniform sampler2D tWMud;`;
+export const weatherFragment = /* glsl */ `
+{
+  vec3 wp = vWeather;
+  float h = wp.y;
+  float wn1 = texture2D(tWNoise, wp.xz * 0.05 + h * 0.02).r;
+  // Streaks: thin and long, falling from above, darker lower down.
+  float sx = texture2D(tWNoise, vec2((wp.x + wp.z) * 0.55, h * 0.012)).r;
+  float streak = smoothstep(0.56, 0.86, sx) * smoothstep(0.8, 5.0, h) * (0.6 + 0.4 * wn1);
+  diffuseColor.rgb *= 1.0 - 0.34 * streak;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.62, 0.42), streak * smoothstep(0.55, 0.8, wn1) * 0.6);
+  // The foot: splashed with mud, moss climbing it where it stays damp.
+  float foot = 1.0 - smoothstep(0.0, 1.4 + wn1 * 1.2, h);
+  vec3 mud = texture2D(tWMud, vec2(wp.x + wp.z, h) * 0.5).rgb * vec3(0.5, 0.45, 0.4);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mud, foot * 0.55);
+  float moss = foot * smoothstep(0.42, 0.66, texture2D(tWNoise, wp.xz * 0.18 + 0.3).r);
+  vec3 mossC = texture2D(tWMoss, vec2(wp.x + wp.z, h) * 0.6).rgb * vec3(0.5, 0.68, 0.36);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mossC, moss * 0.7);
 }`;

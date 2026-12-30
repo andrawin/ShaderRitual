@@ -392,6 +392,10 @@ changes (another network), add the app again from the new address.
   "[Abandoned building](https://sketchfab.com/3d-models/abandoned-building-9a12591f5ac44fa3a346a8e4d4511028)" by [Metazeon](https://sketchfab.com/Metazeon);
   "[Road](https://sketchfab.com/3d-models/road-675cdc0e79544cbe9e46f9f22d768955)" by [aesre938](https://sketchfab.com/azizelabed84);
   "[Post-apocalyptic buildings](https://sketchfab.com/Helindu)" by [Helindu](https://sketchfab.com/Helindu) (two of its six buildings).
+  Its verges and ground are enriched from Poly Haven (CC0), packed by
+  `tools/prep-extras.mjs` into `trassa-extra.glb`: nettles, weeds, ferns,
+  dandelions, shrubs, dry branches and mossy rocks; leaf litter, mud, rocky
+  ground and moss.
 - **Mikrorayon** and **Monument** use props, materials and night skies from
   [Poly Haven](https://polyhaven.com) (CC0: a fire barrel, bins, tyres,
   barriers, a hydrant, a television, a boombox, a car under a tarp,

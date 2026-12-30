@@ -13,6 +13,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { SceneRuntime, ShaderDef } from '../types';
 import { bolt, hash, imageHead, linColour, makeBeams, makeGate, option, react, sceneBuffer, shown, wob } from './scene-kit';
 import * as G from './trassa-glsl';
+import { loadSceneGLB } from '../scene-loader';
 
 /*
  * "Trassa" — a scene shader: a road trip through the ruins after the Cold War.
@@ -258,6 +259,9 @@ function headlampTexture(): THREE.Texture {
 interface Item { d: number; x: number; ry: number; s: number; rx: number; rz: number; dy: number }
 
 async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
+  // Poly Haven extras (tools/prep-extras.mjs): verge plants, mossy rocks, ground and moss textures.
+  const extra = await loadSceneGLB('scenes/trassa-extra.glb').catch(() => null);
+  extra?.updateMatrixWorld(true);
   const scene = new THREE.Scene();
   root.updateMatrixWorld(true);
   const exr = new EXRLoader();
@@ -312,6 +316,9 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   const retroTex = new Set<THREE.Texture>();
   const patched = new Set<THREE.Material>();
   type Shader = THREE.WebGLProgramParametersWithUniforms;
+  // The buildings' surfaces get dirt, moss and streaks (G.weatherFragment).
+  const WEATHERED = new Set(['Panel', 'Plaster', 'Concrete', 'Brick', 'TowerConcrete']);
+  const weatherUni = { tWNoise: { value: null as THREE.Texture | null }, tWMoss: { value: null as THREE.Texture | null }, tWMud: { value: null as THREE.Texture | null } };
   const patch = (m: THREE.Material, key = '', extra?: (sh: Shader) => void) => {
     if (patched.has(m)) return m;
     patched.add(m);
@@ -319,8 +326,14 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
       const tx = (m as any)[k] as THREE.Texture | undefined;
       if (tx) { retroTex.add(tx); tx.anisotropy = aniso; }
     }
+    const weather = WEATHERED.has((m.name || '').split('.')[0]);
     m.onBeforeCompile = (sh) => {
       extra?.(sh);
+      if (weather) {
+        Object.assign(sh.uniforms, weatherUni);
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${G.weatherParsVertex}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${G.weatherVertex}`);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${G.weatherParsFragment}`).replace('#include <map_fragment>', `#include <map_fragment>\n${G.weatherFragment}`);
+      }
       sh.uniforms.uSnap = snapUni;
       sh.uniforms.uAir = skyUni.uAir;
       sh.vertexShader = sh.vertexShader
@@ -335,7 +348,7 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
         .replace('#include <fog_pars_fragment>', `#include <fog_pars_fragment>\n${G.airParsFragment}`)
         .replace('#include <fog_fragment>', G.airFragment);
     };
-    m.customProgramCacheKey = () => `trassa|${key}`;
+    m.customProgramCacheKey = () => `trassa|${key}|${weather ? 'w' : ''}`;
     m.needsUpdate = true;
     return m;
   };
@@ -343,13 +356,14 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   /* The models. */
   const mats = new Map<string, THREE.MeshStandardMaterial>();
   root.traverse((o: any) => { if (o.isMesh) mats.set(o.material.name, o.material); });
+  extra?.traverse((o: any) => { if (o.isMesh && !mats.has(o.material.name)) mats.set(o.material.name, o.material); });
   const part = (name: string) => {
-    const o = root.getObjectByName(name);
+    const o = root.getObjectByName(name) ?? extra?.getObjectByName(name) ?? extra?.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name));
     if (!o) throw new Error(`trassa: ${name} is missing from the GLB`);
     return o;
   };
-  const tex = (name: string, k: 'map' | 'normalMap' | 'roughnessMap') => {
-    const t = mats.get(name)![k]!;
+  const tex = (name: string, k: 'map' | 'normalMap' | 'roughnessMap', fallback?: string) => {
+    const t = (mats.get(name)?.[k] ?? mats.get(fallback!)![k])!;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = aniso;
     retroTex.add(t);
@@ -368,10 +382,17 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
     tRoad: { value: tex('Tex_Road', 'map') }, tRoadN: { value: tex('Tex_Road', 'normalMap') }, tRoadM: { value: tex('Tex_Road', 'roughnessMap') },
     tGravel: { value: tex('Tex_Gravel', 'map') }, tGravelN: { value: tex('Tex_Gravel', 'normalMap') },
     tDirt: { value: tex('Tex_Dirt', 'map') }, tDirtN: { value: tex('Tex_Dirt', 'normalMap') }, tGrass: { value: tex('Tex_Grass', 'map') },
+    tLeaf: { value: tex('forest_leaves_02', 'map', 'Tex_Dirt') }, tLeafN: { value: tex('forest_leaves_02', 'normalMap', 'Tex_Dirt') },
+    tMud: { value: tex('brown_mud_leaves_01', 'map', 'Tex_Dirt') }, tMudN: { value: tex('brown_mud_leaves_01', 'normalMap', 'Tex_Dirt') },
+    tRock: { value: tex('rocky_terrain_02', 'map', 'Tex_Gravel') }, tRockN: { value: tex('rocky_terrain_02', 'normalMap', 'Tex_Gravel') },
+    tMoss: { value: tex('mossy_rock', 'map', 'Tex_Grass') },
     tNoise: { value: noise }, tMirror: { value: mirrorRT.texture }, uMirrorM: { value: new THREE.Matrix4() }, uMirrorOn: { value: 0 },
     uLine: { value: new THREE.Color(0, 0, 0) }, uWet: { value: 0 }, uDrops: { value: 0 }, uClock: { value: 0 }, uCar: { value: new THREE.Vector3() }, uWheels: { value: new THREE.Vector3() },
     uLampCol: { value: new THREE.Color() }, uLamps: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) },
   };
+  weatherUni.tWNoise.value = noise;
+  weatherUni.tWMoss.value = gUni.tMoss.value;
+  weatherUni.tWMud.value = gUni.tMud.value;
   const landMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0, roughness: 1 });
   patch(landMat, 'land', (sh) => {
     Object.assign(sh.uniforms, gUni);
@@ -473,6 +494,18 @@ async function setupTrassa(root: THREE.Object3D, renderer: THREE.WebGLRenderer):
   ['A', 'B', 'C'].forEach((k, i) => kit(`Rock_${k}`, strew(9, 200 + i * 31, 7.5, 40, 0.25, 0.8), { far: 260 }));
   kit('Boulder', strew(10, 311, 9, 50, 0.6, 1.8), { far: 320 });
   kit('Log', strew(7, 402, 9, 20, 0.7, 1.2), { far: 200 });
+  // The verges, thick with weeds: nettles, ferns, dandelions, scrub, dead branches, mossy stones.
+  const verge = (name: string, n: number, seed: number, near: number, wide: number, lo: number, hi: number, far: number, shadow = false) => {
+    if (!extra) return;
+    try { kit(name, strew(n, seed, near, wide, lo, hi), { far, shadow }); } catch { /* not in the extras */ }
+  };
+  verge('M:nettle_plant', 64, 611, 4.4, 9, 2.2, 3.4, 150);
+  verge('M:weed_plant_02', 64, 633, 4.2, 7, 2.2, 3.4, 130);
+  verge('M:fern_02', 44, 657, 6, 16, 1.8, 3.0, 160);
+  verge('M:dandelion_01', 34, 681, 4.6, 8, 1.8, 2.8, 120);
+  verge('M:shrub_03', 48, 702, 5.5, 18, 2.2, 3.8, 180, true);
+  verge('M:dry_branches_medium_01', 18, 733, 5.2, 14, 1.0, 1.8, 140);
+  verge('M:rock_moss_set_02', 12, 757, 6.5, 26, 0.5, 1.0, 220, true);
   kit('Stump', strew(8, 433, 9, 24, 0.5, 0.9), { far: 200 });
   ['A', 'B'].forEach((k, i) => kit(`Bush_${k}`, strew(46, 500 + i * 77, 6, 26, 1.1, 2.6), { far: 170 }));
 
