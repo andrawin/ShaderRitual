@@ -178,6 +178,12 @@ export class Cinema {
     this.quad = new FullScreenQuad(this.fx);
   }
 
+  /** The frame's depth, for a pass that follows (the haze). */
+  get depth(): THREE.DepthTexture { return this.beauty.depthTexture!; }
+
+  /** How far, in the scene's own units, occlusion reaches. */
+  occlusion(radius: number, scale = 1.4) { this.gtao.updateGtaoMaterial({ radius, distanceExponent: 1.4, thickness: radius * 1.33, scale, samples: 16 }); }
+
   /** Find the scene's glows (additive or point sprites), once it is built. */
   collectGlows() {
     this.glows = [];
@@ -255,7 +261,7 @@ export class Mirror {
   readonly textureMatrix = new THREE.Matrix4();
   private cam = new THREE.PerspectiveCamera();
   private d = new THREE.Vector3();
-  constructor(private height = 0) {
+  constructor(public height = 0) {
     this.target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
   }
   setSize(w: number, h: number) { this.target.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))); }
