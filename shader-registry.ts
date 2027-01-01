@@ -30,7 +30,6 @@ import { siren } from './shaders/siren';
 import { plasma } from './shaders/plasma';
 import { tardigrade } from './shaders/tardigrade';
 import { truchet } from './shaders/truchet';
-import { horizon } from './shaders/horizon';
 import { valley } from './shaders/valley';
 import { electric } from './shaders/electric';
 import { machina } from './shaders/machina';
@@ -40,26 +39,10 @@ import { waveform } from './shaders/waveform';
 import { pralina } from './shaders/pralina';
 import { leangleang } from './shaders/leangleang';
 import { jalurmerah } from './shaders/jalurmerah';
-import { jagokandang } from './shaders/jagokandang';
 import { embong } from './shaders/embong';
-import { journey } from './shaders/journey';
 import { polyframe } from './shaders/polyframe';
 import { beacon } from './shaders/beacon';
 import { verdigris } from './shaders/verdigris';
-import { maelstrom } from './shaders/maelstrom';
-import { awakening } from './shaders/awakening';
-import { revelry } from './shaders/revelry';
-import { extraction } from './shaders/extraction';
-import { lullaby } from './shaders/lullaby';
-import { miasma } from './shaders/miasma';
-import { cinder } from './shaders/cinder';
-import { nucleus } from './shaders/nucleus';
-import { quarry } from './shaders/quarry';
-import { blight } from './shaders/blight';
-import { ember } from './shaders/ember';
-import { bloom } from './shaders/bloom';
-import { fallout } from './shaders/fallout';
-import { wrath } from './shaders/wrath';
 import { ocean } from './shaders/ocean';
 import { kodok } from './shaders/kodok';
 import { vitrine } from './shaders/vitrine';
@@ -101,7 +84,6 @@ export const SHADERS: ShaderDef[] = [
   plasma,
   tardigrade,
   truchet,
-  horizon,
   valley,
   electric,
   machina,
@@ -111,31 +93,13 @@ export const SHADERS: ShaderDef[] = [
   pralina,
   leangleang,
   jalurmerah,
-  jagokandang,
   embong,
-  journey,
   polyframe,
   beacon,
   verdigris,
-  maelstrom,
   ocean,
   kodok,
   vitrine,
-  // The Odyssey suite — six scenes of one story, in order.
-  awakening,
-  revelry,
-  extraction,
-  lullaby,
-  miasma,
-  cinder,
-  // Pralina variants — one abstract companion per Odyssey scene, same order.
-  nucleus,
-  bloom,
-  quarry,
-  fallout,
-  blight,
-  ember,
-  wrath,
   // Linework — after a pack of vector "technological background" shapes.
   lwTerrain,
   lwStrands,
