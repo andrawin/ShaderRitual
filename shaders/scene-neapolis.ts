@@ -10,32 +10,44 @@
  *   "TR-808" by VictorBorgions — sketchfab.com/3d-models/tr-808-577cb95c8d78491795918d06e0afe05b
  *   "Synthesizer" by Michael Perez (pixelflygraphics) — sketchfab.com/3d-models/synthesizer-736c46af07c54a7fb0eb6f93a6398cdf
  * Placed and flown in Blender by tools/build-neapolis.py, exported by
- * tools/export-neapolis.py.
+ * tools/export-neapolis.py. Surfaces and sky from Poly Haven, CC0
+ * (tools/pack-layers.py, tools/build-neapolis-hd.py).
  */
 import * as THREE from 'three';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { SceneRuntime, ShaderDef } from '../types';
+import { Cinema, type CinemaLight } from './soviet-cinema';
+import { Haze, aoElement, hdImageHead, lensElement, loadLayers, noiseTexture, remaster, texture } from './hd-kit';
+import { buildSquare, outside } from './neapolis-square';
+import { hash, imageHead } from './scene-kit';
 
 /*
  * "Neapolis" — a scene shader: a drone checking on synthesizers left out in
  * the ruins of the Greek walls of Neapolis.
  *
- * The ruin is a photoscan, its daylight baked into the texture; the synths sit
+ * The ruin is a photoscan; the synths sit
  * where a raycast survey found flat, clear stone for them (on the brick floor,
  * on wall tops, down in the pit), each tilted to the surface it rests on. The
  * drone's flight was planned and collision-checked in Blender and rides in the
  * GLB, so the Tour route is the same flight as the rendered video.
  *
+ * Round the scan stands the square it was dug in (neapolis-square.ts), and on
+ * it, wherever the scan is green, real ivy and grass (tools/build-neapolis-hd.py).
+ * One sun lights all of it, casting shadows across the stone and through the air.
+ *
  * Elements:
  *   route       -> Tour (the flight, looping), Inspect (hold on one synth,
  *                  cutting to the next every two bars), or Orbit (high over the site)
- *   daylight    -> the baked daylight on the stone: colour, and how much of it.
+ *   daylight    -> the sun and the sky's light: colour, and how much of it.
  *                  Pull it down for night, and the searchlight takes over
  *   searchlight -> the drone's light on whatever it is looking at; kicks on the beat
  *   synths      -> the panels glowing, as if powered up
  *   drift       -> how much the drone wobbles in the air
  *   haze        -> fog colour and density; also the sky
  *   bloom       -> how far the light spills
+ *   growth      -> the wind in the ivy, the grass and the pines
+ *   pollen      -> what floats in the sunlight
+ *   lens, ao    -> the finish
  *   hud         -> a drone OSD over the picture: brackets, crosshair, REC
  */
 
@@ -74,22 +86,141 @@ function sample(arr: number[], f: number, out: THREE.Vector3): THREE.Vector3 {
 
 const ease = (x: number) => x * x * (3 - 2 * x);
 
-function blobTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d')!;
-  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(0,0,0,1)');
-  grad.addColorStop(0.55, 'rgba(0,0,0,0.6)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  return tex;
+const skyVertex = /* glsl */ `
+varying vec3 vD;
+void main(){
+  vD = position;
+  vec4 c = projectionMatrix * vec4(mat3(modelViewMatrix) * position, 1.0);
+  gl_Position = c.xyww;
+}`;
+const skyFragment = /* glsl */ `
+uniform sampler2D tSky;
+uniform vec3 uTint;
+uniform vec3 uSunC;
+uniform vec3 uSunD;
+uniform float uNight;
+uniform float uTime;
+uniform float uTurn;
+varying vec3 vD;
+float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+void main(){
+  vec3 d = normalize(vD);
+  float el = max(d.y, 0.0), a = atan(d.z, d.x) / 6.283185 + 0.5 + uTurn + uTime * 0.0002;
+  // The seam of atan: gradients taken on whichever side is smooth.
+  float a2 = fract(a + 0.5) - 0.5;
+  vec2 g = fwidth(a) < fwidth(a2) ? dFdx(vec2(a, 0.0)) + dFdy(vec2(0.0, a)) : dFdx(vec2(a2, 0.0)) + dFdy(vec2(0.0, a2));
+  float v = asin(clamp(el, 0.0, 1.0)) / 1.5707963;
+  vec3 s = textureGrad(tSky, vec2(a, v), vec2(g.x, dFdx(v)), vec2(g.y, dFdy(v))).rgb;
+  s = s * s * 4.0;
+  // The haze element is the sky's colour: the picture gives it its clouds, and by day its blue.
+  vec3 c = mix(vec3(dot(s, vec3(0.3, 0.5, 0.2))), s, 0.85 * (1.0 - uNight)) * uTint * 1.15;
+  c = mix(c, uTint * 1.5, exp(-el * 7.0) * 0.6);
+  float mu = max(dot(d, uSunD), 0.0);
+  c += uSunC * (pow(mu, 900.0) * 9.0 + pow(mu, 60.0) * 0.35 + pow(mu, 8.0) * 0.10);
+  // Stars, where it is dark enough and no cloud is in the way.
+  vec3 q = d * 190.0, id = floor(q), f = fract(q) - 0.5;
+  float st = step(0.9965, h3(id)) * smoothstep(0.35, 0.05, length(f)) * smoothstep(0.05, 0.4, el);
+  c += st * uNight * (1.0 - smoothstep(0.3, 0.9, dot(s, vec3(0.333)))) * (0.6 + 0.4 * sin(uTime * 3.0 + h3(id.yzx) * 90.0)) * 0.8;
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+/** The light in the air: the sun where nothing stands in its way, the searchlight's beam, the sky's own. */
+const air = /* glsl */ `
+#include <packing>
+uniform sampler2D tSun;
+uniform mat4 uSunM;
+uniform vec3 uSunD;
+uniform vec3 uSunC;
+uniform vec3 uHazeC;
+uniform float uDens;
+uniform vec3 uSpotP;
+uniform vec3 uSpotD;
+uniform vec3 uSpotC;
+uniform float uTime;
+uniform sampler2D tNoise;
+vec4 air(vec3 p, vec3 dir){
+  float n = texture2D(tNoise, p.xz * 0.045 + vec2(uTime * 0.004, p.y * 0.05)).r + texture2D(tNoise, p.zy * 0.11 - uTime * 0.005).g;
+  float d = uDens * (0.3 + 0.7 * n) * (1.0 + 1.6 * smoothstep(7.5, 1.0, p.y)) * smoothstep(40.0, 14.0, p.y);
+  vec4 q = uSunM * vec4(p, 1.0);
+  float lit = 1.0;
+  if (all(greaterThan(q.xyz, vec3(0.0))) && all(lessThan(q.xyz, vec3(1.0)))) lit = step(q.z - 0.0015, unpackRGBAToDepth(texture2D(tSun, q.xy)));
+  float mu = dot(dir, uSunD), ph = 0.35 + 2.2 * pow(max(mu, 0.0), 6.0);
+  vec3 s = uHazeC + uSunC * ph * lit;
+  vec3 l = p - uSpotP;
+  float r2 = dot(l, l), co = dot(l, uSpotD) / sqrt(r2 + 1e-4);
+  s += uSpotC * smoothstep(0.88, 0.97, co) / (1.0 + r2);
+  return vec4(s * d, d);
+}`;
+
+const pollenVertex = /* glsl */ `
+attribute float aSeed;
+uniform float uTime;
+uniform float uPx;
+uniform vec3 uEye;
+uniform vec3 uCol;
+uniform sampler2D tSun;
+uniform mat4 uSunM;
+varying vec3 vC;
+#include <packing>
+void main(){
+  // A box of air that goes along with the drone.
+  vec3 p = position * 14.0 + vec3(sin(uTime * 0.2 + aSeed * 40.0) * 0.5 + uTime * 0.12, sin(uTime * 0.13 + aSeed * 23.0) * 0.6 - uTime * 0.03, cos(uTime * 0.17 + aSeed * 31.0) * 0.5);
+  p = uEye + mod(p - uEye, 14.0) - 7.0;
+  vec4 q = uSunM * vec4(p, 1.0);
+  float lit = step(q.z - 0.0015, unpackRGBAToDepth(textureLod(tSun, q.xy, 0.0)));
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  float d = max(-mv.z, 0.05), s = uPx * (0.004 + 0.006 * aSeed * aSeed) / d;
+  gl_PointSize = clamp(s, 1.5, 16.0);
+  gl_Position = projectionMatrix * mv;
+  vC = uCol * (0.12 + lit) * min(1.0, s * s / 2.5) * smoothstep(0.2, 0.9, d) * smoothstep(7.0, 4.5, d) * (0.5 + 0.5 * sin(uTime * (0.7 + aSeed) + aSeed * 70.0));
+}`;
+const pollenFragment = /* glsl */ `
+varying vec3 vC;
+void main(){ gl_FragColor = vec4(vC * smoothstep(0.5, 0.15, length(gl_PointCoord - 0.5)), 1.0); }`;
+
+/** Ivy: four leaves round a stalk, standing off the wall. Grass: blades. Both grow along +Y. */
+function tuft(grass: boolean) {
+  const P: number[] = [], C: number[] = [];
+  const quad = (a: number[], b: number[], c: number[], d: number[], sa: number, sc: number) => {
+    P.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (const k of [sa, (sa + sc) / 2, sc, sa, sc, (sa + sc) / 2]) C.push(k, k, k);
+  };
+  if (grass) {
+    for (let i = 0; i < 5; i++) {
+      const a = i * 2.4, r = 0.10 + 0.12 * hash(i * 3.1), h = 0.55 + 0.45 * hash(i * 7.3), l = 0.25 + 0.3 * hash(i * 5.7), x = Math.cos(a), z = Math.sin(a), w = 0.045;
+      const bx = x * r, bz = z * r, mx = x * (r + l * 0.35), mz = z * (r + l * 0.35), tx = x * (r + l), tz = z * (r + l);
+      quad([bx - z * w, 0, bz + x * w], [bx + z * w, 0, bz - x * w], [mx + z * w * 0.8, h * 0.6, mz - x * w * 0.8], [mx - z * w * 0.8, h * 0.6, mz + x * w * 0.8], 0.45, 0.95);
+      P.push(mx - z * w * 0.8, h * 0.6, mz + x * w * 0.8, mx + z * w * 0.8, h * 0.6, mz - x * w * 0.8, tx, h, tz); C.push(0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 1.2, 1.2, 1.2);
+    }
+  } else {
+    for (let i = 0; i < 5; i++) {
+      const a = i * 2.39 + 0.4, x = Math.cos(a), z = Math.sin(a), r = 0.12 + 0.28 * hash(i * 2.3), y = 0.12 + 0.35 * hash(i * 4.9), l = 0.42 + 0.2 * hash(i * 6.1), w = 0.2, t = (hash(i * 8.7) - 0.3) * 0.5;
+      const at = (f: number, sd: number, dip: number) => [x * (r + l * f) - z * w * sd, y + t * l * f - dip, z * (r + l * f) + x * w * sd];
+      quad(at(0, 0, 0), at(0.38, 1, 0.05), at(1, 0, 0.09), at(0.42, 0, -0.01), 0.55, 1.15);
+      quad(at(0, 0, 0), at(0.42, 0, -0.01), at(1, 0, 0.09), at(0.38, -1, 0.05), 0.55, 1.1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(C), 3));
+  g.computeVertexNormals();
+  // Lit mostly as the surface they grow from, so that a bed of them reads as one.
+  const n = g.getAttribute('normal');
+  for (let i = 0; i < n.count; i++) { const y = n.getY(i) < 0 ? -1 : 1, v = new THREE.Vector3(n.getX(i) * y * 0.8, Math.abs(n.getY(i)) + 0.7, n.getZ(i) * y * 0.8).normalize(); n.setXYZ(i, v.x, v.y, v.z); }
+  return g;
 }
 
-function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer): SceneRuntime {
+async function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Promise<SceneRuntime> {
   const scene = new THREE.Scene();
+  const [L, tSky, grown] = await Promise.all([
+    loadLayers('scenes/hd', ['rock_pitted_mossy', 'concrete_pavers_02', 'rock_wall_10', 'white_plaster_rough_01'], 8),
+    texture('scenes/neapolis/sky.webp', { repeat: true }),
+    fetch(new URL('scenes/neapolis/growth.bin', document.baseURI)).then((r) => { if (!r.ok) throw new Error(`${r.status} fetching growth.bin`); return r.arrayBuffer(); }),
+  ]);
+  tSky.wrapT = THREE.ClampToEdgeWrapping;
+  const noise = noiseTexture();
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene.add(root);
   root.updateMatrixWorld(true);
 
@@ -110,69 +241,177 @@ function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
   const isSynth = new Set<THREE.Object3D>();
   for (const n of synthNodes) n.traverse((o) => isSynth.add(o));
 
-  const ruinMats: THREE.MeshLambertMaterial[] = [];
   const synthMats: THREE.MeshStandardMaterial[] = [];
   root.traverse((o: any) => {
     if (!o.isMesh) return;
     const m = o.material as THREE.MeshStandardMaterial;
+    o.castShadow = o.receiveShadow = true;
     if (isSynth.has(o)) {
       if (!synthMats.includes(m)) {
-        m.envMapIntensity = 0;
+        m.envMapIntensity = 1.1;
+        if (m.map) m.map.anisotropy = 8;
         // The panels' own artwork is what lights up when they are "on".
         if (m.map && !m.emissiveMap) m.emissiveMap = m.map;
         m.emissive = new THREE.Color(0, 0, 0);
+        m.onBeforeCompile = (sh) => {
+          // The print more than the case it is printed on.
+          sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            { float l = dot(diffuseColor.rgb, vec3(0.333)); totalEmissiveRadiance *= 0.25 + 3.0 * l * l; }`);
+        };
         synthMats.push(m);
       }
       return;
     }
-    // The scan carries its daylight in the texture: show it as emissive, so
-    // daylight is a dimmer, and keep a little diffuse for the searchlight.
-    const lm = new THREE.MeshLambertMaterial({
-      map: m.map,
-      emissiveMap: m.map,
-      emissive: new THREE.Color(1, 1, 1),
-      color: new THREE.Color(0.55, 0.55, 0.55),
+    {
+      const g = o.geometry as THREE.BufferGeometry, pa = g.getAttribute('position'), ix = g.index!, keep: number[] = [], w = new THREE.Vector3();
+      const out = new Uint8Array(pa.count);
+      for (let i = 0; i < pa.count; i++) { w.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld); out[i] = outside(w.x, w.z) > 0.12 ? 1 : 0; }
+      for (let i = 0; i < ix.count; i += 3) { const a = ix.getX(i), b = ix.getX(i + 1), c = ix.getX(i + 2); if (out[a] + out[b] + out[c] < 2) keep.push(a, b, c); }
+      g.setIndex(keep);
+    }
+    // The scan. Part of its light is in the photograph; it is evened out a
+    // little, and the sun here does the rest.
+    const sm = new THREE.MeshStandardMaterial({
+      map: m.map, bumpMap: m.map, bumpScale: 2.2, roughness: 0.92, envMapIntensity: 1,
       // Decimating the scan flipped a few triangles; with culling they show as
       // slivers of sky through the stone.
       side: THREE.DoubleSide,
     });
+    if (m.map) m.map.anisotropy = 8;
     m.dispose();
-    o.material = lm;
-    ruinMats.push(lm);
+    remaster(sm, L, { layer: 'rock_pitted_mossy', tile: 0.85, grain: 0.4, relief: 0.4, gloss: 0.25 }, 'neap-scan', (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('surfSample();', `surfSample();
+        {
+          float lo = dot(textureLod(map, vMapUv, 6.0).rgb, vec3(0.333));
+          diffuseColor.rgb *= 1.25 * pow(0.16 / max(lo, 0.025), 0.42);
+          // Stone keeps its relief; what is green is left to the leaves.
+          float gr = smoothstep(0.0, 0.08, diffuseColor.g - 0.5 * (diffuseColor.r + diffuseColor.b));
+          surfC = mix(surfC, uLayMean, gr * 0.8); surfNW *= 1.0 - gr * 0.7;
+        }`);
+    });
+    o.material = sm;
   });
 
   const box = new THREE.Box3().setFromObject(root);
   const centre = box.getCenter(new THREE.Vector3());
 
-  // Contact shadows: the scan's shadows are baked, the synths' are not.
-  const blobMat = new THREE.MeshBasicMaterial({
-    map: blobTexture(), color: 0x000000, transparent: true, opacity: 0.6,
-    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-  });
-  const blobGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  for (const n of synthNodes) {
-    const b = new THREE.Box3().setFromObject(n);
-    const blob = new THREE.Mesh(blobGeo, blobMat);
-    blob.position.set((b.min.x + b.max.x) / 2, b.min.y + 0.012, (b.min.z + b.max.z) / 2);
-    blob.scale.set((b.max.x - b.min.x) * 1.25, 1, (b.max.z - b.min.z) * 1.25);
-    scene.add(blob);
+  const square = buildSquare(scene, L, noise);
+
+  // --- What grows on it. ----------------------------------------------------------------
+  const wind = { uTime: { value: 0 }, uWind: { value: 0.5 } };
+  const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.5, envMapIntensity: 0.9 });
+  const leaves: { mesh: THREE.InstancedMesh; n: number; at: THREE.Vector3 }[] = [];
+  {
+    leafMat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, wind);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uWind;').replace('#include <begin_vertex>', `#include <begin_vertex>
+        { vec3 o = instanceMatrix[3].xyz; float k = uTime * 1.9 + o.x * 1.3 + o.z * 0.9, g = 0.5 + 0.5 * sin(uTime * 0.5 + o.x * 0.35 - o.z * 0.2);
+          transformed.xz += vec2(sin(k + position.x * 5.0), cos(k * 1.27 + position.z * 5.0)) * position.y * uWind * (0.06 + 0.22 * g); }`)
+        // Both faces of a leaf are lit alike.
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal *= faceDirection;');
+    };
+    const dv = new DataView(grown), n = grown.byteLength / 16, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), nv = new THREE.Vector3(), pv = new THREE.Vector3(), sv = new THREE.Vector3(), c = new THREE.Color();
+    const cells = new Map<string, number[]>();
+    for (let i = 0; i < n; i++) {
+      const key = `${Math.floor(dv.getInt16(i * 16, true) / 1800 / 5)},${Math.floor(dv.getInt16(i * 16 + 4, true) / 1800 / 5)},${dv.getUint8(i * 16 + 13)}`;
+      (cells.get(key) ?? cells.set(key, []).get(key)!).push(i);
+    }
+    const geo = [tuft(false), tuft(true)];
+    for (const [key, ids] of cells) {
+      // Shuffled, so that drawing fewer of a far cell thins it evenly.
+      ids.sort((a, b) => hash(a * 0.731) - hash(b * 0.731));
+      const grass = key.endsWith('1'), mesh = new THREE.InstancedMesh(geo[grass ? 1 : 0], leafMat, ids.length);
+      ids.forEach((i, k) => {
+        const o = i * 16;
+        pv.set(dv.getInt16(o, true), dv.getInt16(o + 2, true), dv.getInt16(o + 4, true)).divideScalar(1800);
+        nv.set(dv.getInt8(o + 6), dv.getInt8(o + 7), dv.getInt8(o + 8)).divideScalar(127);
+        // Grass stands up; ivy leans out of the wall and droops.
+        if (grass) nv.y += 1.5; else nv.y += 0.15;
+        q.setFromUnitVectors(up, nv.normalize()).multiply(q2.setFromAxisAngle(up, hash(i * 1.37) * 6.283));
+        const z = (grass ? 0.10 : 0.085) + (dv.getUint8(o + 9) / 255) * (grass ? 0.17 : 0.10);
+        mesh.setMatrixAt(k, m4.compose(pv, q, sv.set(z, z * (grass ? 1.1 : 1), z)));
+        c.setRGB(dv.getUint8(o + 10) / 255, dv.getUint8(o + 11) / 255, dv.getUint8(o + 12) / 255, THREE.SRGBColorSpace);
+        // Evened towards one green, and no darker than a leaf in the shade.
+        const l = Math.max(0.035, (c.r + c.g + c.b) / 3), v = 0.75 + 0.6 * hash(i * 2.71);
+        c.setRGB(c.r * 0.42 + l * 0.30, c.g * 0.5 + l * 0.66, c.b * 0.35 + l * 0.08).multiplyScalar((v * 0.075) / Math.pow(l, 0.6) / 0.26);
+        mesh.setColorAt(k, c);
+      });
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      leaves.push({ mesh, n: ids.length, at: mesh.boundingSphere!.center });
+      scene.add(mesh);
+    }
   }
 
   // --- Light. -------------------------------------------------------------------------
-  const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x4a3b2a, 1);
-  scene.add(hemi);
+  const SUN_AZ = 146 * Math.PI / 180, SUN_EL = 48 * Math.PI / 180;
+  const sunDir = new THREE.Vector3(Math.cos(SUN_AZ) * Math.cos(SUN_EL), Math.sin(SUN_EL), Math.sin(SUN_AZ) * Math.cos(SUN_EL));
   const sun = new THREE.DirectionalLight(0xfff0dd, 2);
-  sun.position.set(centre.x - 12, centre.y + 25, centre.z + 8);
-  sun.target.position.copy(centre);
+  sun.target.position.set(0, 5, 0);
+  sun.position.copy(sun.target.position).addScaledVector(sunDir, 70);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(4096, 4096);
+  const SH = 32;
+  Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 5, far: 130 });
+  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.025; sun.shadow.radius = 1.5;
+  sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = true;
   scene.add(sun, sun.target);
   const spot = new THREE.SpotLight(0xffffff, 0, 40, 0.5, 0.9, 1.2);
   scene.add(spot, spot.target);
+  // A synth that is on lights the stone it stands on.
+  const pools = synthNodes.filter((n) => /^HERO/.test(n.name)).map((n) => {
+    const b = new THREE.Box3().setFromObject(n), l = new THREE.PointLight(0xffffff, 0, 4, 2);
+    b.getCenter(l.position); l.position.y = b.max.y + 0.3;
+    scene.add(l);
+    return l;
+  });
 
-  scene.fog = new THREE.FogExp2(0x9aa8bd, 0.01);
-  scene.background = new THREE.Color(0x9aa8bd);
+  // --- Sky, and the light that comes of it. ----------------------------------------------
+  const skyU = { tSky: { value: tSky }, uTint: { value: new THREE.Color() }, uSunC: { value: new THREE.Color() }, uSunD: { value: sunDir }, uNight: { value: 0 }, uTime: wind.uTime, uTurn: { value: 214 / 360 - SUN_AZ / (Math.PI * 2) - 0.5 } };
+  const skyMat = new THREE.ShaderMaterial({ uniforms: skyU, vertexShader: skyVertex, fragmentShader: skyFragment, side: THREE.BackSide, depthWrite: false });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMat);
+  dome.frustumCulled = false; dome.renderOrder = -1;
+  scene.add(dome);
+  const envScene = new THREE.Scene(), envGround = new THREE.MeshBasicMaterial({ color: 0, side: THREE.DoubleSide });
+  {
+    const d2 = new THREE.Mesh(dome.geometry, skyMat), gr = new THREE.Mesh(new THREE.CircleGeometry(50, 32).rotateX(-Math.PI / 2), envGround);
+    const houses = new THREE.Mesh(new THREE.CylinderGeometry(30, 30, 16, 24, 1, true), envGround);
+    d2.frustumCulled = false; gr.position.y = -3; houses.position.y = 4;
+    envScene.add(d2, gr, houses);
+  }
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  let envRT: THREE.WebGLRenderTarget | null = null, envKey = '', envWait = 0;
+
+  // --- Air. ------------------------------------------------------------------------------
+  const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  blank.needsUpdate = true;
+  const sunU = { tSun: { value: blank as THREE.Texture }, uSunM: { value: sun.shadow.matrix } };
+  const hazeU = {
+    ...sunU, uSunD: { value: sunDir }, uSunC: { value: new THREE.Color() }, uHazeC: { value: new THREE.Color() }, uDens: { value: 0 },
+    uSpotP: { value: new THREE.Vector3() }, uSpotD: { value: new THREE.Vector3() }, uSpotC: { value: new THREE.Color() }, uTime: wind.uTime, tNoise: { value: noise },
+  };
+  const haze = new Haze(air, hazeU, 30, 1.5);
+  haze.reach = 75;
+  const NP = 900, pp = new Float32Array(NP * 3), ps = new Float32Array(NP);
+  for (let i = 0; i < NP; i++) { pp.set([hash(i * 1.1), hash(i * 2.3), hash(i * 3.7)], i * 3); ps[i] = hash(i * 5.9); }
+  const pollenGeo = new THREE.BufferGeometry();
+  pollenGeo.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+  pollenGeo.setAttribute('aSeed', new THREE.BufferAttribute(ps, 1));
+  const pollenU = { ...sunU, uTime: wind.uTime, uPx: { value: 500 }, uEye: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color() } };
+  const pollen = new THREE.Points(pollenGeo, new THREE.ShaderMaterial({ uniforms: pollenU, vertexShader: pollenVertex, fragmentShader: pollenFragment, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  pollen.frustumCulled = false;
+  scene.add(pollen);
 
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 250);
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.4, 0.5, 1.0);
+  const cinema = new Cinema(scene, camera);
+  cinema.occlusion(0.5, 1.25);
+  cinema.collectGlows();
+  // Nor the leaves: too fine for it, and too many to draw twice more.
+  (cinema as any).glows.push(dome, ...leaves.map((l) => l.mesh));
+  const lights: CinemaLight[] = [0, 1, 2, 3].map(() => ({ pos: new THREE.Vector3(), color: new THREE.Color(), k: 0 }));
+  const cine = { ao: 1, focus: 10, aperture: 0, lens: 0, shafts: 0, lights, clear: new THREE.Color(0, 0, 0) };
 
   const cD = new THREE.Color();
   const cL = new THREE.Color();
@@ -225,25 +464,38 @@ function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
       linColour(u.synths_color.value, cS);
       linColour(u.haze_color.value, cH);
 
-      // Daylight: the baked light on the stone, and sky + sun for the synths.
-      const day = rv('daylight');
-      for (const m of ruinMats) m.emissive.copy(cD).multiplyScalar(day);
-      hemi.intensity = 0.15 + day * 0.9;
-      hemi.color.copy(cH).lerp(cD, 0.5);
+      // Daylight: the sun, and the sky's light with it.
+      const day = Math.min(2, rv('daylight'));
+      wind.uTime.value = t;
+      const bright = Math.max(cD.r, cD.g, cD.b) * day;
+      const night = Math.min(1, Math.max(0, 1 - (bright - 0.12) / 0.45)) * Math.min(1, Math.max(0, 1 - ((cH.r + cH.g + cH.b) / 3 - 0.01) / 0.12));
       sun.color.copy(cD);
-      sun.intensity = day * 2.4;
+      sun.intensity = day * 3.3;
+      skyU.uTint.value.copy(cH);
+      skyU.uSunC.value.copy(cD).multiplyScalar(Math.min(1.5, day));
+      skyU.uNight.value = night;
+      square.night.value = night * 1.6;
+      square.bulbs.color.setRGB(1, 0.62, 0.3).multiplyScalar(0.05 + night * 9);
+      (scene as any).environmentIntensity = 0.1 + day * 0.95;
+      wind.uWind.value = vis('growth') ? rv('growth') : 0;
 
       // Synths powered up.
       const glow = vis('synths') ? rv('synths') * (1 + beat * 1.2) : 0;
-      for (const m of synthMats) m.emissive.copy(cS).multiplyScalar(glow * 0.6);
+      for (const m of synthMats) m.emissive.copy(cS).multiplyScalar(glow * 1.1);
+      for (const l of pools) { l.color.copy(cS); l.intensity = glow * 2.2; }
 
-      // Haze, and the sky behind the site.
-      const fog = scene.fog as THREE.FogExp2;
-      fog.color.copy(cH);
-      fog.density = vis('haze') ? 0.002 + rv('haze') * 0.035 : 0;
-      (scene.background as THREE.Color).copy(cH);
+      // Haze.
+      hazeU.uDens.value = vis('haze') ? 0.0006 + rv('haze') * 0.008 : 0;
+      hazeU.uHazeC.value.copy(cH).multiplyScalar(0.65);
+      hazeU.uSunC.value.copy(cD).multiplyScalar(day * 1.1);
+      const po = vis('pollen') ? rv('pollen') : 0;
+      pollen.visible = po > 0.01;
+      pollenU.uCol.value.copy(cD).multiplyScalar(po * (0.25 + day) * 1.3);
 
-      bloom.strength = 0.15 + rv('bloom') * 0.6 + beat * 0.25;
+      bloom.strength = 0.08 + rv('bloom') * 0.4 + beat * 0.15;
+      cine.ao = vis('ao') ? rv('ao') : 0;
+      cine.lens = vis('lens') ? rv('lens') * 0.5 : 0;
+      cine.shafts = cine.lens * 0.5;
 
       // --- Camera. -----------------------------------------------------------------
       const route = Math.floor(Math.min(1.999, Math.max(0, rv('route'))) * ROUTES.length / 2);
@@ -287,28 +539,53 @@ function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer): Sce
       camera.position.copy(pos);
       camera.lookAt(look);
       camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      for (const l of leaves) l.mesh.count = Math.ceil(l.n * Math.min(1, Math.max(0.35, 1.25 - l.at.distanceTo(pos) / 26)));
+      pollenU.uEye.value.copy(pos);
+      lights[0].pos.copy(pos).addScaledVector(sunDir, 200);
+      lights[0].color.copy(cD);
+      lights[0].k = Math.min(1.5, day) * 0.8 * (1 - skyU.uNight.value);
 
       // The searchlight rides under the drone and looks where it looks.
       spot.position.copy(pos).y -= 0.15;
       spot.target.position.copy(look);
       spot.color.copy(cL);
-      spot.intensity = vis('searchlight') ? rv('searchlight') * 60 * (1 + beat * 1.5) : 0;
+      spot.intensity = vis('searchlight') ? rv('searchlight') * 24 * (1 + beat * 1.5) : 0;
+      hazeU.uSpotP.value.copy(spot.position);
+      hazeU.uSpotD.value.copy(look).sub(spot.position).normalize();
+      hazeU.uSpotC.value.copy(cL).multiplyScalar(spot.intensity * 0.2);
     },
     render(r, rt) {
-      r.setRenderTarget(rt);
-      r.setClearColor(scene.background as THREE.Color, 1);
-      r.clear(true, true, false);
-      r.render(scene, camera);
+      // The sky's light, taken again when its colour has settled.
+      const key = cH.getHexString() + cD.getHexString() + Math.round(skyU.uNight.value * 4);
+      if (key !== envKey && envWait-- <= 0) {
+        envKey = key; envWait = 20;
+        const was = skyU.uSunC.value.clone();
+        // The sun itself lights the scene as a lamp; here only the glow round it.
+        skyU.uSunC.value.copy(cD).multiplyScalar(0.12);
+        const tint = skyU.uTint.value.clone(), gy = (tint.r + tint.g + tint.b) / 3;
+        skyU.uTint.value.lerp(new THREE.Color(gy, gy, gy), 0.75);
+        envGround.color.copy(cD).multiplyScalar(0.2).lerp(cH, 0.25);
+        envRT?.dispose();
+        envRT = pmrem.fromScene(envScene, 0, 0.1, 200);
+        scene.environment = envRT.texture;
+        skyU.uSunC.value.copy(was); skyU.uTint.value.copy(tint);
+      }
+      cinema.render(r, rt, cine);
+      sunU.tSun.value = sun.shadow.map?.texture ?? blank;
+      haze.render(r, camera, cinema.depth, rt);
       bloom.render(r, null as any, rt, 0, false);
     },
     resize(w, h) {
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
-      bloom.setSize(Math.max(1, Math.floor(w)), Math.max(1, Math.floor(h)));
+      const W = Math.max(1, Math.floor(w)), H = Math.max(1, Math.floor(h));
+      bloom.setSize(W, H); cinema.setSize(W, H); haze.setSize(W, H);
+      pollenU.uPx.value = H;
     },
   };
   (runtime as any).scene = scene;
-  void renderer;
+  (runtime as any).camera = camera;
   return runtime;
 }
 
@@ -322,32 +599,14 @@ void main(){ gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }
 
 /* The image pass: tone map, a little lens, grain — and, with the HUD shown, a
  * drone's on-screen display: frame brackets, a crosshair, a blinking REC. */
-const imageShader = `
-precision highp float;
-varying vec2 vUv;
-uniform vec3 iResolution;
-uniform float iTime;
-uniform sampler2D iChannel0;
+const imageShader = `${imageHead}
+${hdImageHead}
 uniform float hud_react;
 uniform float hud_visible;
 uniform vec3 hud_color;
 
-vec3 aces(vec3 x){
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
-float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + iTime) * 43758.5453); }
-
 void main(){
-  vec2 uv = vUv;
-  vec2 d = uv - 0.5;
-  float ca = 0.0016;
-  vec3 c = vec3(texture2D(iChannel0, uv + d * ca).r,
-                texture2D(iChannel0, uv).g,
-                texture2D(iChannel0, uv - d * ca).b);
-  c = aces(c * 1.1);
-  c = pow(c, vec3(1.0 / 2.2));
-  c *= 1.0 - 0.45 * smoothstep(0.35, 1.0, length(d * vec2(1.0, 0.8)) * 1.3);
-  c += (hash(vUv * iResolution.xy) - 0.5) * 0.03;
+  vec3 c = hdFinish(hdTone(pow(hdScene(vUv, 1.0) * 1.12, vec3(1.22))), 0.4, 0.022);
 
   if(hud_visible > 0.5){
     vec3 hc = hud_color;
@@ -413,7 +672,7 @@ export const neapolis: ShaderDef = {
     {
       id: 'daylight',
       name: 'Daylight',
-      description: 'The daylight baked into the scanned stone, and the sun on the synths. Pull it down for night and let the searchlight work.',
+      description: 'The sun and the sky\'s light on everything. Pull it down for night and let the searchlight work.',
       defaultBand: 'none',
       defaultAmount: 0,
       defaultLevel: 1,
@@ -474,6 +733,10 @@ export const neapolis: ShaderDef = {
       canHide: false,
       defaultVisible: true,
     },
+    { id: 'growth', name: 'Wind', description: 'The wind in the ivy and the grass. Hide it for a still day.', defaultBand: 'mid', defaultAmount: 0.4, defaultLevel: 0.4, canHide: true, defaultVisible: true },
+    { id: 'pollen', name: 'Pollen', description: 'What floats in the sunlight, drifting past the drone.', defaultBand: 'high', defaultAmount: 0.5, defaultLevel: 0.4, canHide: true, defaultVisible: true },
+    lensElement,
+    aoElement,
     {
       id: 'hud',
       name: 'HUD',
