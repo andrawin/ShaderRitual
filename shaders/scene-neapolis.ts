@@ -427,9 +427,11 @@ async function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer
   const startLook = sample(fl.look, 0, new THREE.Vector3());
 
   /** The baked flight at a time in seconds, looping through a bridge arc. */
+  let onBridge = 0;   // 0 on the flight, up to 1 halfway round the arc
   function tour(t: number) {
     const total = pathSeconds + BRIDGE_SECONDS;
     const tt = ((t % total) + total) % total;
+    onBridge = 0;
     if (tt < pathSeconds) {
       const f = (tt * fl.fps) / fl.step;
       sample(fl.cam, f, pos);
@@ -438,6 +440,7 @@ async function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer
     }
     // Swing round the site, high, from where the flight ends to where it starts.
     const s = ease((tt - pathSeconds) / BRIDGE_SECONDS);
+    onBridge = Math.min(1, Math.sin(Math.PI * s) * 2);
     const aE = Math.atan2(endCam.z - centre.z, endCam.x - centre.x);
     let aS = Math.atan2(startCam.z - centre.z, startCam.x - centre.x);
     if (aS - aE > Math.PI) aS -= Math.PI * 2;
@@ -525,6 +528,16 @@ async function setupNeapolis(root: THREE.Object3D, renderer: THREE.WebGLRenderer
         const r = 9 + 7 * dist;
         pos.set(centre.x + Math.cos(ang) * r, box.max.y + 4 + hgt * 3, centre.z + Math.sin(ang) * r);
         look.set(centre.x, box.min.y + (box.max.y - box.min.y) * 0.3, centre.z);
+      }
+
+      // Clear of the pines, where the camera is not on its planned flight.
+      if (route === 2 || (route === 0 && onBridge)) {
+        let low = pos.y;
+        for (const c of square.crowns) {
+          const d = Math.hypot(pos.x - c.x, pos.z - c.z);
+          low = Math.max(low, pos.y + (c.y + 7 - pos.y) * (1 - THREE.MathUtils.smoothstep(d, 5, 14)));
+        }
+        pos.y += (low - pos.y) * (route === 2 ? 1 : onBridge);
       }
 
       // The drone holding itself in the air.

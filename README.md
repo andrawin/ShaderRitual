@@ -209,11 +209,13 @@ warn the audience when a set uses it.
 | `shaders/pulsar.ts` | Spiky body + warped tunnel ringed by kaleidoscopic **laser** beams |
 | `shaders/alive.ts` | Pulsing organic PBR blob with satellites over a voronoi aura (two-pass) |
 | `shaders/chrome.ts` | Twisting reflective chrome ribbon with motion blur |
-| `shaders/nebula.ts` | Volumetric Julia-fractal fog (srtuss) |
-| `shaders/oscilloscope.ts` | CRT vector-scope drawing a procedural waveform with feedback |
 | `shaders/siren.ts` | Neural-network SDF blob over a starfield (Blackle Mori, CC0) |
 | `shaders/plasma.ts` | Volumetric plasma globe (nimitz); procedural-noise port |
 | `shaders/tardigrade.ts` | Raymarched water-bear (nimitz / ArthurTent); procedural-noise port |
+| `shaders/scene-*.ts` | Scene shaders: a Three.js scene (GLB + code) drawn into the buffer pass |
+| `shaders/scene-kit.ts` | What scene shaders share: uniform helpers, walks, motes, tone mapping |
+| `shaders/hd-kit.ts` | Surfaces from `public/scenes/hd`, ray-marched haze, the lens and AO elements |
+| `shaders/soviet-cinema.ts` | The camera: HDR with MSAA, ambient occlusion, depth of field, flares; the floor mirror |
 | `shader-registry.ts` | Shader list + default/sanitized config |
 | `decompose.ts` | Split a loaded model into addressable per-mesh Parts (cloned materials, explode dirs) |
 | `fracture.ts` | Shatter a model into fragments via k-means triangle clustering |
@@ -322,7 +324,8 @@ changes (another network), add the app again from the new address.
   ([Sketchfab](https://sketchfab.com/3d-models/office-is-old-abandoned-free-3977a108b2304b85a698f3dda1777015)),
   licensed [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/). Prepared
   for the scene (screens cut out, textures compressed) by `tools/prep-office.py`;
-  the original and its licence are in `tools/source/`.
+  the original and its licence are in `tools/source/`. The room round it is made
+  in `shaders/scene-office.ts`.
 - **Leviathan** uses "[animal company - Megalodon Dead End Control Room](https://sketchfab.com/3d-models/animal-company-megalodon-dead-end-control-room-e8e4db6b6048444d802fcd6574c172f9)"
   by [Romeo rios vr](https://sketchfab.com/rrios2027); **Seawall** uses
   "[DAE Diorama - By the Ocean](https://sketchfab.com/3d-models/dae-diorama-by-the-ocean-e6dffd4062c64986afaf11b5a497ddff)"
@@ -332,7 +335,39 @@ changes (another network), add the app again from the new address.
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/) and were prepared
   (textures and geometry compressed, the scan decimated, the Seawall town
   wrecked by a landslide in `tools/wreck-seawall.py`) by `tools/prep-scenes.py`;
-  the Engine Room's cables were hung by `tools/engine-cables.py`.
+  the Engine Room's cables were hung by `tools/engine-cables.py`. Leviathan's bones
+  and guts were then rounded out, and a heart, gut and sinew added, by
+  `tools/build-leviathan-hd.py` (after `tools/decode-glb.mjs`, before
+  `tools/prep-leviathan.mjs`); its racks, deck and beacons are made in
+  `shaders/scene-leviathan.ts`. The scene loads `leviathan-hd.glb`;
+  `leviathan.glb` is what the tools start from.
+- **Neon City** is built round the towers in `tools/source/cyberpunk_city.glb`
+  (where that model came from is not recorded here: it needs its credit) by
+  `tools/build-neon-city-hd.py` (streets, roofs, signs' places, and its light
+  baked) and `tools/prep-neon-city.mjs`. The signs are drawn by
+  `tools/neon-signs.py` in Dela Gothic One, Rampart One, Monoton, Bebas Neue and
+  Yusei Magic, all under the
+  [SIL Open Font License](https://openfontlicense.org).
+- The surfaces of **Neon City**, **Overtime**, **Neapolis** and **Leviathan** are
+  from [Poly Haven](https://polyhaven.com), [CC0](https://polyhaven.com/license),
+  packed into `public/scenes/hd` by `tools/pack-layers.py`:
+  [concrete_wall_008](https://polyhaven.com/a/concrete_wall_008),
+  [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet),
+  [factory_brick](https://polyhaven.com/a/factory_brick),
+  [asphalt_02](https://polyhaven.com/a/asphalt_02),
+  [concrete_pavers_02](https://polyhaven.com/a/concrete_pavers_02),
+  [peeling_painted_wall](https://polyhaven.com/a/peeling_painted_wall),
+  [damaged_concrete_floor](https://polyhaven.com/a/damaged_concrete_floor),
+  [ceiling_interior](https://polyhaven.com/a/ceiling_interior),
+  [rusty_painted_metal](https://polyhaven.com/a/rusty_painted_metal),
+  [plastered_wall](https://polyhaven.com/a/plastered_wall),
+  [rock_pitted_mossy](https://polyhaven.com/a/rock_pitted_mossy),
+  [rock_wall_10](https://polyhaven.com/a/rock_wall_10),
+  [rusty_metal_02](https://polyhaven.com/a/rusty_metal_02),
+  [metal_plate](https://polyhaven.com/a/metal_plate),
+  [coral_mud_01](https://polyhaven.com/a/coral_mud_01),
+  [brown_leather](https://polyhaven.com/a/brown_leather) and
+  [white_plaster_rough_01](https://polyhaven.com/a/white_plaster_rough_01).
 - **Mandeg** uses "[Lasers - VJ](https://sketchfab.com/3d-models/lasers-vj-c1067425a9004836b3f99d571f791255)"
   by [tamminen](https://sketchfab.com/tamminen), licensed
   [CC-BY-4.0](http://creativecommons.org/licenses/by/4.0/), and the "Rotten
@@ -482,4 +517,9 @@ changes (another network), add the app again from the new address.
   Scaled to real size, placed on raycast-checked flat stone and flown by
   `tools/build-neapolis.py` (Blender); exported for the web, with the drone's
   flight in the GLB, by `tools/export-neapolis.py` and
-  `gltf-transform meshopt`.
+  `gltf-transform meshopt`. The square round the dig is made in
+  `shaders/neapolis-square.ts`; where ivy and grass grow on the scan is worked
+  out by `tools/build-neapolis-hd.py` (after `tools/dump-neapolis.mjs`). The sky
+  is Poly Haven's
+  [kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky)
+  (CC0).

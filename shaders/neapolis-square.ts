@@ -244,6 +244,11 @@ export function buildSquare(scene: THREE.Scene, L: Layers, noise: THREE.Texture)
     return t;
   })();
   const needleMat = new THREE.MeshStandardMaterial({ map: needles, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.75, envMapIntensity: 0.7 });
+  // Needles fold away from a camera that comes too close.
+  needleMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      transformed *= smoothstep(5.0, 11.0, distance(cameraPosition, (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz));`);
+  };
   const trees: [number, number, number, number][] = [[-25, 10, 9.5, 1], [-21, 24, 11, 1.1], [6, 27, 10, 1], [23, 20, 11.5, 1.15], [27, 9, 9.5, 0.95], [24, -15, 11, 1.1], [9, -24, 10, 1], [-7, -27, 11.5, 1.1]];
   const PER = 300;
   const crown = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 1.5), needleMat, trees.length * PER);
@@ -258,9 +263,11 @@ export function buildSquare(scene: THREE.Scene, L: Layers, noise: THREE.Texture)
     scene.add(o);
   };
   const up = new THREE.Vector3(), n = new THREE.Vector3();
+  const crowns: THREE.Vector3[] = [];   // the middle of each one's top
   trees.forEach(([x, z, h, k], t) => {
     const lean = (hash(t * 3.7) - 0.5) * 1.6, lean2 = (hash(t * 9.1) - 0.5) * 1.6;
     const foot = new THREE.Vector3(x, GROUND - 0.1, z), knee = new THREE.Vector3(x + lean * 0.4, GROUND + h * 0.45, z + lean2 * 0.4), fork = new THREE.Vector3(x + lean, GROUND + h * 0.78, z + lean2);
+    crowns.push(new THREE.Vector3(fork.x, fork.y + h * 0.16 + 2.1 * k, fork.z));
     limb(foot, knee, 0.36 * k, 0.27 * k); limb(knee, fork, 0.27 * k, 0.2 * k);
     for (let i = 0; i < 9; i++) { const a = i * 2.4 + t, rr = (1.6 + hash(i * 1.9 + t) * 2) * k; limb(fork, up.set(fork.x + Math.cos(a) * rr, fork.y + h * 0.16 + hash(i + t) * 0.5, fork.z + Math.sin(a) * rr).clone(), 0.1 * k, 0.035); }
     for (let i = 0; i < PER; i++) {
@@ -280,5 +287,5 @@ export function buildSquare(scene: THREE.Scene, L: Layers, noise: THREE.Texture)
   crown.frustumCulled = false;
   scene.add(crown);
 
-  return { night, bulbs, lamps: heads };
+  return { night, bulbs, lamps: heads, crowns };
 }
